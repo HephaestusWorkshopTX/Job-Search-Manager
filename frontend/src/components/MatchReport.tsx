@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { MatchRequirement } from '../types'
 import { api } from '../api'
 import type { Application, MatchAnalysis, MatchVerdict, ResumeItem } from '../types'
 
@@ -187,6 +188,32 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
   )
 }
 
+const KIND_ORDER = ['must_have', 'nice_to_have', 'responsibility']
+const KIND_LABELS: Record<string, string> = {
+  must_have: 'Must have',
+  nice_to_have: 'Nice to have',
+  responsibility: 'Responsibilities',
+}
+
+function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? kind.replace(/_/g, ' ')
+}
+
+/** Group requirements by kind, known kinds first then anything else. */
+function groupByKind(requirements: MatchRequirement[]): [string, MatchRequirement[]][] {
+  const groups = new Map<string, MatchRequirement[]>()
+  for (const req of requirements) {
+    const list = groups.get(req.kind) ?? []
+    list.push(req)
+    groups.set(req.kind, list)
+  }
+  return [...groups.entries()].sort(([a], [b]) => {
+    const ia = KIND_ORDER.indexOf(a)
+    const ib = KIND_ORDER.indexOf(b)
+    return (ia === -1 ? KIND_ORDER.length : ia) - (ib === -1 ? KIND_ORDER.length : ib)
+  })
+}
+
 interface AnalysisResultsProps {
   analysis: MatchAnalysis
   requirements: NonNullable<MatchAnalysis['requirements']>
@@ -194,12 +221,16 @@ interface AnalysisResultsProps {
 }
 
 /** Shared requirements-vs-resume report — used by the application
- *  MatchReport modal and the listing detail view. */
+ *  MatchReport modal and the listing detail view. Requirements are
+ *  tabbed by kind (must-have / nice-to-have / responsibilities). */
 export function AnalysisResults({ analysis, requirements, resumeItems }: AnalysisResultsProps) {
   const counts = requirements.reduce<Record<string, number>>((acc, r) => {
     acc[r.verdict] = (acc[r.verdict] ?? 0) + 1
     return acc
   }, {})
+  const groups = groupByKind(requirements)
+  const [activeKind, setActiveKind] = useState(groups[0]?.[0] ?? '')
+  const active = groups.find(([k]) => k === activeKind) ?? groups[0]
 
   return (
     <div className="flex flex-col gap-4">
@@ -218,8 +249,30 @@ export function AnalysisResults({ analysis, requirements, resumeItems }: Analysi
           <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
             Job requirements
           </h4>
+          {groups.length > 1 && (
+            <div className="mb-2 flex gap-1">
+              {groups.map(([kind, items]) => (
+                <button
+                  key={kind}
+                  onClick={() => setActiveKind(kind)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                    kind === active?.[0]
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-neutral-800 text-neutral-400 hover:bg-neutral-700'
+                  }`}
+                >
+                  {kindLabel(kind)}
+                  <span
+                    className={`ml-1 ${kind === active?.[0] ? 'text-sky-200' : 'text-neutral-500'}`}
+                  >
+                    {items.length}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           <ul className="flex flex-col gap-2">
-            {requirements.map((req, i) => (
+            {(active?.[1] ?? []).map((req, i) => (
               <li
                 key={i}
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
@@ -231,9 +284,7 @@ export function AnalysisResults({ analysis, requirements, resumeItems }: Analysi
                   />
                   <div className="min-w-0">
                     <p className="text-sm">{req.text}</p>
-                    <p className="text-xs text-neutral-500">
-                      {req.kind} · {req.category}
-                    </p>
+                    <p className="text-xs text-neutral-500">{req.category}</p>
                     {req.evidence && (
                       <p className="mt-1 text-xs italic text-neutral-400">
                         “{req.evidence}”
