@@ -172,7 +172,15 @@ export function PipelineView({
   )
 
   function renderStage(stage: ApplicationStage) {
-          const items = visible.filter((a) => a.stage === stage)
+          // Best resume match first; unscored cards sink to the bottom,
+          // ties break on most recently updated.
+          const items = visible
+            .filter((a) => a.stage === stage)
+            .sort(
+              (a, b) =>
+                (b.match_score ?? -1) - (a.match_score ?? -1) ||
+                b.updated_at.localeCompare(a.updated_at),
+            )
           return (
             <section key={stage} className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
               <header className="mb-3 flex items-center justify-between">
