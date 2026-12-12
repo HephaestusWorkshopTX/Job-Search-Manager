@@ -58,6 +58,8 @@ def _migrate_sqlite(engine) -> None:
             "embedding_hash": "TEXT",
             "score_version": "INTEGER",
             "match_breakdown": "TEXT",
+            "match_analysis": "TEXT",
+            "tailored_resume": "TEXT",
         },
         "userprofile": {
             "excluded_keywords": "TEXT",

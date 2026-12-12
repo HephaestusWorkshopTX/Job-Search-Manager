@@ -130,48 +130,22 @@ def analyze_application(app_id: int) -> None:
         session.commit()
 
 
-def _run_analysis(session: Session, app: Application) -> None:
-    profile = session.exec(select(UserProfile)).first()
-    from app.services.resume import clean_resume_text
+class _AnalysisError(Exception):
+    """Analysis ran but produced unusable output (e.g. no requirements)."""
 
-    resume_text = clean_resume_text(profile.resume_text) if profile else ""
-    description, desc_source = _job_description(session, app)
 
-    if not description:
-        _set_status(
-            app,
-            {
-                "status": "error",
-                "error": "no job description available (posting URL missing or unfetchable)",
-                "analyzed_at": _now(),
-            },
-        )
-        return
-    if not resume_text:
-        _set_status(
-            app,
-            {
-                "status": "error",
-                "error": "no resume uploaded — add one in Profile first",
-                "analyzed_at": _now(),
-            },
-        )
-        return
+def _llm_analysis(
+    description: str,
+    resume_text: str,
+    progress,
+) -> dict[str, Any]:
+    """Two-pass LLM analysis → done-payload fields.
 
-    # Publish per-step progress so the UI can show which pass is running
-    # instead of an opaque spinner for minutes.
-    started_at = (app.match_analysis or {}).get("started_at") or _now()
-
-    def _progress(stage: str) -> None:
-        app.match_analysis = {
-            "status": "running",
-            "stage": stage,
-            "started_at": started_at,
-        }
-        session.add(app)
-        session.commit()
-
-    _progress("extracting")
+    `progress(stage)` is invoked before each pass so pollers see which
+    step is running. Raises LLM errors through; raises _AnalysisError
+    for empty/unparseable output.
+    """
+    progress("extracting")
     requirements_text = chat(
         [
             {"role": "system", "content": "You output only valid JSON."},
@@ -186,17 +160,9 @@ def _run_analysis(session: Session, app: Application) -> None:
     extracted = _extract_json(requirements_text)
     requirements = (extracted or {}).get("requirements") or []
     if not requirements:
-        _set_status(
-            app,
-            {
-                "status": "error",
-                "error": "requirement extraction returned no requirements",
-                "analyzed_at": _now(),
-            },
-        )
-        return
+        raise _AnalysisError("requirement extraction returned no requirements")
 
-    _progress("matching")
+    progress("matching")
     match_text = chat(
         [
             {"role": "system", "content": "You output only valid JSON."},
@@ -221,14 +187,147 @@ def _run_analysis(session: Session, app: Application) -> None:
         req["verdict"] = verdict.get("verdict", "missing")
         req["evidence"] = verdict.get("evidence", "")
 
-    _set_status(
-        app,
-        {
+    return {
+        "requirements": requirements,
+        "resume_items": matched.get("resume_items") or [],
+        "summary": matched.get("summary", ""),
+    }
+
+
+def _execute_analysis(
+    session: Session,
+    obj: Application | JobListing,
+    description: str,
+    resume_text: str,
+    desc_source: str,
+) -> None:
+    """Run the LLM passes and write the final status onto obj.match_analysis.
+
+    Works for both Application and JobListing — both carry a
+    match_analysis JSON column with the same status protocol. LLM
+    provider errors propagate to the caller's handler.
+    """
+    started_at = (obj.match_analysis or {}).get("started_at") or _now()
+
+    def progress(stage: str) -> None:
+        obj.match_analysis = {
+            "status": "running",
+            "stage": stage,
+            "started_at": started_at,
+        }
+        session.add(obj)
+        session.commit()
+
+    try:
+        result = _llm_analysis(description, resume_text, progress)
+    except _AnalysisError as exc:
+        obj.match_analysis = {
+            "status": "error",
+            "error": str(exc),
+            "analyzed_at": _now(),
+        }
+    else:
+        obj.match_analysis = {
             "status": "done",
-            "requirements": requirements,
-            "resume_items": matched.get("resume_items") or [],
-            "summary": matched.get("summary", ""),
+            **result,
             "description_source": desc_source,
             "analyzed_at": _now(),
-        },
-    )
+        }
+    session.add(obj)
+    session.commit()
+
+
+def _profile_resume_text(session: Session) -> str:
+    profile = session.exec(select(UserProfile)).first()
+    from app.services.resume import clean_resume_text
+
+    return clean_resume_text(profile.resume_text) if profile else ""
+
+
+def _run_analysis(session: Session, app: Application) -> None:
+    resume_text = _profile_resume_text(session)
+    description, desc_source = _job_description(session, app)
+
+    if not description:
+        _set_status(
+            app,
+            {
+                "status": "error",
+                "error": "no job description available (posting URL missing or unfetchable)",
+                "analyzed_at": _now(),
+            },
+        )
+        return
+    if not resume_text:
+        _set_status(
+            app,
+            {
+                "status": "error",
+                "error": "no resume uploaded — add one in Profile first",
+                "analyzed_at": _now(),
+            },
+        )
+        return
+
+    _execute_analysis(session, app, description, resume_text, desc_source)
+
+
+def _run_listing_analysis(session: Session, listing: JobListing) -> None:
+    resume_text = _profile_resume_text(session)
+    description = listing.description
+    desc_source = "listing"
+    if not description and listing.url:
+        # Listings scraped without a body can still be analyzed — fetch
+        # the posting page live and cache the text on the row.
+        fetched = fetch_posting_text(listing.url)
+        if fetched:
+            description = fetched[:_MAX_DESC_CHARS]
+            listing.description = description
+            session.add(listing)
+            desc_source = "fetch"
+    if not description:
+        listing.match_analysis = {
+            "status": "error",
+            "error": "no job description available — fetch descriptions first",
+            "analyzed_at": _now(),
+        }
+        session.add(listing)
+        session.commit()
+        return
+    if not resume_text:
+        listing.match_analysis = {
+            "status": "error",
+            "error": "no resume uploaded — add one in Profile first",
+            "analyzed_at": _now(),
+        }
+        session.add(listing)
+        session.commit()
+        return
+
+    _execute_analysis(session, listing, description, resume_text, desc_source)
+
+
+def analyze_listing(listing_id: int) -> None:
+    """Background entrypoint for listing analysis — owns its session."""
+    with Session(engine) as session:
+        listing = session.get(JobListing, listing_id)
+        if listing is None:
+            return
+        try:
+            _run_listing_analysis(session, listing)
+        except (LLMNotConfigured, LLMError) as exc:
+            log.warning("listing analysis failed for %s: %s", listing_id, exc)
+            listing.match_analysis = {
+                "status": "error",
+                "error": str(exc),
+                "analyzed_at": _now(),
+            }
+        except Exception as exc:  # never leave the UI stuck on "running"
+            log.exception("listing analysis crashed for %s", listing_id)
+            listing.match_analysis = {
+                "status": "error",
+                "error": f"unexpected: {exc}",
+                "analyzed_at": _now(),
+            }
+        session.add(listing)
+        session.commit()

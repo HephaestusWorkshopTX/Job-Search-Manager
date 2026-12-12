@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import type { JobListing, ListingStatus } from '../types'
 import { SourceBadge } from '../components/badges'
+import { ListingDetail } from '../components/ListingDetail'
 import {
   CARD_CLASS,
   LEVEL_LABELS,
@@ -27,6 +28,7 @@ export function JobsView() {
   const [scoring, setScoring] = useState(false)
   const [enriching, setEnriching] = useState<{ done: number; total: number } | null>(null)
   const [pendingId, setPendingId] = useState<number | null>(null)
+  const [detail, setDetail] = useState<JobListing | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -213,9 +215,18 @@ export function JobsView() {
             onSave={() => void act(listing.id, 'save')}
             onDismiss={() => void act(listing.id, 'dismiss')}
             onRestore={() => void act(listing.id, 'restore')}
+            onDetails={() => setDetail(listing)}
           />
         ))}
       </ul>
+
+      {detail && (
+        <ListingDetail
+          listing={detail}
+          onClose={() => setDetail(null)}
+          onChanged={() => void load()}
+        />
+      )}
     </div>
   )
 }
@@ -226,12 +237,14 @@ function ListingRow({
   onSave,
   onDismiss,
   onRestore,
+  onDetails,
 }: {
   listing: JobListing
   pending: boolean
   onSave: () => void
   onDismiss: () => void
   onRestore: () => void
+  onDetails: () => void
 }) {
   return (
     <li className={CARD_CLASS}>
@@ -274,6 +287,12 @@ function ListingRow({
       )}
 
       <div className="mt-3 flex items-center gap-2">
+        <button
+          onClick={onDetails}
+          className="rounded-lg border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
+        >
+          Details
+        </button>
         <button
           onClick={onSave}
           disabled={pending || listing.status === 'saved'}

@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { api, type ApplicationInput } from '../api'
-import type { Application, ApplicationKind, ApplicationStage } from '../types'
+import type { Application, ApplicationKind, ApplicationStage, JobListing } from '../types'
 import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER, SourceBadge } from '../components/badges'
 import { CARD_CLASS, LocationMeta, ScoreStat, timeAgo } from '../components/jobcard'
 import { MatchReport } from '../components/MatchReport'
+import { ListingDetail } from '../components/ListingDetail'
 
 // Stages that stay on the main board: the apply queue (saved) plus
 // anything needing attention (screen/interview/offer). Applied-with-no-
@@ -50,6 +51,7 @@ export function PipelineView({
   const [actionError, setActionError] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [matchApp, setMatchApp] = useState<Application | null>(null)
+  const [detailListing, setDetailListing] = useState<JobListing | null>(null)
 
   const openMatch = async (app: Application) => {
     setActionError(null)
@@ -64,6 +66,21 @@ export function PipelineView({
       }
     }
     setMatchApp(app)
+  }
+
+  const openDetails = async (app: Application) => {
+    setActionError(null)
+    try {
+      setDetailListing(await api.applicationListing(app.id))
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message.includes('404')
+          ? 'No linked listing — this application came from email or was added manually.'
+          : err instanceof Error
+            ? err.message
+            : 'Failed to load listing',
+      )
+    }
   }
 
   const run = async (id: number, action: () => Promise<void>) => {
@@ -168,6 +185,14 @@ export function PipelineView({
           onChanged={() => void onChanged?.()}
         />
       )}
+
+      {detailListing && (
+        <ListingDetail
+          listing={detailListing}
+          onClose={() => setDetailListing(null)}
+          onChanged={() => void onChanged?.()}
+        />
+      )}
     </div>
   )
 
@@ -245,6 +270,13 @@ export function PipelineView({
                         className="rounded-md px-2 py-1 text-xs text-sky-400 hover:bg-sky-950 disabled:opacity-50"
                       >
                         {matchStatus === 'done' ? 'Report' : 'Match'}
+                      </button>
+                      <button
+                        onClick={() => void openDetails(app)}
+                        title="View listing detail, match breakdown, and tailored resume"
+                        className="rounded-md px-2 py-1 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
+                      >
+                        Details
                       </button>
                       <button
                         disabled={pendingId === app.id}

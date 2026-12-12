@@ -214,3 +214,130 @@ class TestListingActions:
         session.expire_all()
         row = session.get(JobListing, listing.id)
         assert row.score_version == SCORE_VERSION
+
+
+class TestListingDetail:
+    """Detail-view endpoints: fetch, LLM analysis, tailored resume, PDF."""
+
+    def _listing(self, session: Session, **kwargs) -> JobListing:
+        listing = JobListing(
+            source="greenhouse",
+            external_id="d1",
+            title="Python Engineer",
+            company="Acme",
+            url="https://x/jobs/9",
+            status=ListingStatus.NEW,
+            **kwargs,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return listing
+
+    def test_get_listing(self, client, session: Session) -> None:
+        listing = self._listing(session, description="python role")
+        resp = client.get(f"/api/listings/{listing.id}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["title"] == "Python Engineer"
+        assert body["match_analysis"] is None
+        assert body["tailored_resume"] is None
+        assert client.get("/api/listings/9999").status_code == 404
+
+    def test_analyze_listing_runs_llm_and_stores_result(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        import app.services.ai.analysis as analysis_mod
+
+        session.add(UserProfile(email="a@b.c", resume_text="python kubernetes"))
+        listing = self._listing(session, description="Need python and kubernetes.")
+        session.commit()
+
+        monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
+        replies = iter(
+            [
+                '{"requirements": [{"text": "Python", "kind": "required", "category": "technical"}]}',
+                '{"matches": [{"index": 0, "verdict": "matched", "evidence": "python"}],'
+                ' "resume_items": [], "summary": "strong fit"}',
+            ]
+        )
+        monkeypatch.setattr(analysis_mod, "chat", lambda *a, **k: next(replies))
+
+        resp = client.post(f"/api/listings/{listing.id}/analyze")
+        assert resp.status_code == 200
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.match_analysis["status"] == "done"
+        assert row.match_analysis["requirements"][0]["verdict"] == "matched"
+        assert row.match_analysis["summary"] == "strong fit"
+
+    def test_analyze_listing_no_description_errors(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        session.add(UserProfile(email="a@b.c", resume_text="python"))
+        listing = self._listing(session)  # no description, url won't fetch in tests? it will try httpx
+        session.commit()
+        monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
+        monkeypatch.setattr(
+            "app.services.ai.analysis.fetch_posting_text", lambda url: None
+        )
+
+        resp = client.post(f"/api/listings/{listing.id}/analyze")
+        assert resp.status_code == 200
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.match_analysis["status"] == "error"
+        assert "no job description" in row.match_analysis["error"]
+
+    def test_tailor_resume_and_pdf(self, client, session: Session, monkeypatch) -> None:
+        import app.services.ai.tailor as tailor_mod
+
+        session.add(UserProfile(email="a@b.c", resume_text="python kubernetes"))
+        listing = self._listing(session, description="Need python and kubernetes.")
+        session.commit()
+
+        monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
+        monkeypatch.setattr(
+            tailor_mod, "chat", lambda *a, **k: "# Jane Doe\n\n- Built python services"
+        )
+
+        # PDF before generation → 409
+        assert client.get(f"/api/listings/{listing.id}/resume.pdf").status_code == 409
+
+        resp = client.post(f"/api/listings/{listing.id}/resume")
+        assert resp.status_code == 200
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.tailored_resume["status"] == "done"
+        assert "Jane Doe" in row.tailored_resume["markdown"]
+
+        pdf = client.get(f"/api/listings/{listing.id}/resume.pdf")
+        assert pdf.status_code == 200
+        assert pdf.headers["content-type"] == "application/pdf"
+        assert pdf.content[:5] == b"%PDF-"
+
+    def test_application_listing_link(self, client, session: Session) -> None:
+        listing = self._listing(session)
+        app_id = client.post(f"/api/listings/{listing.id}/save").json()["id"]
+
+        resp = client.get(f"/api/applications/{app_id}/listing")
+        assert resp.status_code == 200
+        assert resp.json()["id"] == listing.id
+
+        # Application with no linked listing → 404
+        from app.models import Application, ApplicationKind, ApplicationStage, JobSource
+
+        orphan = Application(
+            company="Solo",
+            role="Dev",
+            source=JobSource.OTHER,
+            kind=ApplicationKind.JOB,
+            stage=ApplicationStage.SAVED,
+        )
+        session.add(orphan)
+        session.commit()
+        session.refresh(orphan)
+        assert client.get(f"/api/applications/{orphan.id}/listing").status_code == 404

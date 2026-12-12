@@ -10,6 +10,8 @@ from app.models import (
     ApplicationKind,
     ApplicationStage,
     ApplicationUpdate,
+    JobListing,
+    JobListingRead,
     utcnow,
 )
 from app.services.ai import llm_available
@@ -118,6 +120,32 @@ def analyze_match(
     session.refresh(application)
     background_tasks.add_task(analyze_application, application_id)
     return application
+
+
+@router.get("/{application_id}/listing", response_model=JobListingRead)
+def get_application_listing(
+    application_id: int, session: Session = Depends(get_session)
+) -> JobListing:
+    """The discovered listing linked to this application, if any.
+
+    Powers the detail view from the Tracked tab — applications created
+    from email have no listing and 404.
+    """
+    application = session.get(Application, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+    listing = session.exec(
+        select(JobListing)
+        .where(JobListing.application_id == application.id)
+        .order_by(JobListing.last_seen_at.desc())
+    ).first()
+    if listing is None and application.url:
+        listing = session.exec(
+            select(JobListing).where(JobListing.url == application.url)
+        ).first()
+    if listing is None:
+        raise HTTPException(status_code=404, detail="No linked listing")
+    return listing
 
 
 @router.delete("/{application_id}", status_code=204)

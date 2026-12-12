@@ -3,9 +3,10 @@
 import json
 import logging
 import threading
+from datetime import datetime
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy.orm.exc import StaleDataError
 from sqlmodel import Session, select
 
@@ -22,7 +23,10 @@ from app.models import (
     UserProfile,
     utcnow,
 )
+from app.services.ai import llm_available
+from app.services.ai.analysis import analyze_listing
 from app.services.ai.embeddings import similarity_scores
+from app.services.ai.tailor import generate_tailored_resume
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.fetch_page import fetch_posting_text
 from app.services.jobsources.jobtext import core_text
@@ -42,6 +46,22 @@ from app.services.jobsources.scoring import (
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 log = logging.getLogger(__name__)
+
+# A "running" status older than this means the background task died
+# (e.g. container restart) — allow a fresh run instead of an endless
+# spinner. Same window the applications endpoint uses.
+_STALE_SECONDS = 15 * 60
+
+
+def _stale_running(payload: dict | None) -> bool:
+    if not payload or payload.get("status") != "running":
+        return False
+    started = payload.get("started_at")
+    try:
+        age = (utcnow() - datetime.fromisoformat(str(started))).total_seconds()
+    except (TypeError, ValueError):
+        return True
+    return age >= _STALE_SECONDS
 
 
 def _semantic_scores(
@@ -321,6 +341,90 @@ def _enrich_worker() -> None:
     finally:
         with _enrich_lock:
             _enrich_state["running"] = False
+
+
+@router.get("/{listing_id}", response_model=JobListingRead)
+def get_listing(
+    listing_id: int, session: Session = Depends(get_session)
+) -> JobListing:
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    return listing
+
+
+@router.post("/{listing_id}/analyze", response_model=JobListingRead)
+def analyze_listing_match(
+    listing_id: int,
+    background_tasks: BackgroundTasks,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Kick off requirements-vs-resume analysis for this listing.
+
+    Same background + poll protocol as application match analysis:
+    returns immediately with match_analysis.status="running"; the UI
+    refetches the listing until status settles.
+    """
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if not llm_available():
+        raise HTTPException(status_code=503, detail="no LLM provider configured")
+    existing = listing.match_analysis or {}
+    if existing.get("status") == "running" and not _stale_running(existing) and not force:
+        return listing
+    listing.match_analysis = {"status": "running", "started_at": utcnow().isoformat()}
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    background_tasks.add_task(analyze_listing, listing_id)
+    return listing
+
+
+@router.post("/{listing_id}/resume", response_model=JobListingRead)
+def tailor_listing_resume(
+    listing_id: int,
+    background_tasks: BackgroundTasks,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Generate a tailored resume (Markdown) for this listing."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if not llm_available():
+        raise HTTPException(status_code=503, detail="no LLM provider configured")
+    existing = listing.tailored_resume or {}
+    if existing.get("status") == "running" and not _stale_running(existing) and not force:
+        return listing
+    listing.tailored_resume = {"status": "running", "started_at": utcnow().isoformat()}
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    background_tasks.add_task(generate_tailored_resume, listing_id)
+    return listing
+
+
+@router.get("/{listing_id}/resume.pdf")
+def listing_resume_pdf(
+    listing_id: int, session: Session = Depends(get_session)
+) -> Response:
+    """Render the stored tailored-resume Markdown to PDF on demand."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    tailored = listing.tailored_resume or {}
+    markdown_text = tailored.get("markdown")
+    if tailored.get("status") != "done" or not markdown_text:
+        raise HTTPException(status_code=409, detail="no tailored resume yet")
+    from app.services.resume_pdf import markdown_to_pdf
+
+    return Response(
+        content=markdown_to_pdf(markdown_text),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="tailored-resume.pdf"'},
+    )
 
 
 @router.post("/{listing_id}/save", response_model=Application, status_code=201)

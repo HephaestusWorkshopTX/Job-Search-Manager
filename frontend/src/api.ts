@@ -60,6 +60,8 @@ export const api = {
     request<Application>(`/applications/${id}/analyze${force ? '?force=true' : ''}`, {
       method: 'POST',
     }),
+  applicationListing: (id: number) =>
+    request<JobListing>(`/applications/${id}/listing`),
 
   listThreads: (opts?: {
     source?: MailSource
@@ -149,6 +151,16 @@ export const api = {
   enrichListings: () => request<{ started: boolean }>('/listings/enrich', { method: 'POST' }),
   enrichStatus: () =>
     request<{ running: boolean; done: number; total: number; errors: number }>('/listings/enrich/status'),
+  getListing: (id: number) => request<JobListing>(`/listings/${id}`),
+  analyzeListing: (id: number, force = false) =>
+    request<JobListing>(`/listings/${id}/analyze${force ? '?force=true' : ''}`, {
+      method: 'POST',
+    }),
+  tailorListingResume: (id: number, force = false) =>
+    request<JobListing>(`/listings/${id}/resume${force ? '?force=true' : ''}`, {
+      method: 'POST',
+    }),
+  listingResumePdfUrl: (id: number) => `/api/listings/${id}/resume.pdf`,
   saveListing: (id: number) =>
     request<Application>(`/listings/${id}/save`, { method: 'POST' }),
   dismissListing: (id: number) =>

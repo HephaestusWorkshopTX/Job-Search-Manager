@@ -112,6 +112,16 @@ class JobListing(SQLModel, table=True):
     match_breakdown: Optional[dict] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Requirements-vs-resume analysis anchored on this listing — same
+    # payload shape as Application.match_analysis, populated on demand.
+    match_analysis: Optional[dict] = Field(
+        default=None, sa_column=Column(JSON)
+    )
+    # Tailored resume generation state: status running/done/error plus
+    # the markdown body once done.
+    tailored_resume: Optional[dict] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     salary_min: Optional[float] = None
     salary_max: Optional[float] = None
     salary_text: Optional[str] = None
@@ -345,6 +355,8 @@ class JobListingRead(SQLModel):
     description: Optional[str]
     match_score: Optional[float]
     match_breakdown: Optional[dict]
+    match_analysis: Optional[dict]
+    tailored_resume: Optional[dict]
     salary_min: Optional[float]
     salary_max: Optional[float]
     salary_text: Optional[str]

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import type { Application, MatchVerdict, ResumeItem } from '../types'
+import type { Application, MatchAnalysis, MatchVerdict, ResumeItem } from '../types'
 
 const POLL_MS = 5_000
 const MAX_POLLS = 72 // ~6 min ceiling for slow local models
@@ -94,10 +94,6 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
 
   const requirements = analysis?.requirements ?? []
   const resumeItems = analysis?.resume_items ?? []
-  const counts = requirements.reduce<Record<string, number>>((acc, r) => {
-    acc[r.verdict] = (acc[r.verdict] ?? 0) + 1
-    return acc
-  }, {})
 
   return (
     <div
@@ -157,67 +153,7 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
           )}
 
           {analysis?.status === 'done' && (
-            <div className="flex flex-col gap-4">
-              {analysis.summary && (
-                <p className="rounded-lg bg-neutral-800/60 p-3 text-sm text-neutral-200">
-                  {analysis.summary}
-                </p>
-              )}
-              <div className="flex gap-3 text-xs">
-                <Chip label={`${counts.matched ?? 0} matched`} className={VERDICT_STYLES.matched} />
-                <Chip label={`${counts.partial ?? 0} partial`} className={VERDICT_STYLES.partial} />
-                <Chip label={`${counts.missing ?? 0} missing`} className={VERDICT_STYLES.missing} />
-              </div>
-              <div className="grid gap-4 lg:grid-cols-2">
-                <section>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Job requirements
-                  </h4>
-                  <ul className="flex flex-col gap-2">
-                    {requirements.map((req, i) => (
-                      <li
-                        key={i}
-                        className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
-                      >
-                        <div className="flex items-start gap-2">
-                          <Chip
-                            label={req.verdict}
-                            className={VERDICT_STYLES[req.verdict] ?? VERDICT_STYLES.missing}
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm">{req.text}</p>
-                            <p className="text-xs text-neutral-500">
-                              {req.kind} · {req.category}
-                            </p>
-                            {req.evidence && (
-                              <p className="mt-1 text-xs italic text-neutral-400">
-                                “{req.evidence}”
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-                <section>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                    Resume items
-                  </h4>
-                  <ul className="flex flex-col gap-1.5">
-                    {resumeItems.map((item, i) => (
-                      <li
-                        key={i}
-                        className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-1.5"
-                      >
-                        <Chip label={item.verdict} className={ITEM_STYLES[item.verdict]} />
-                        <span className="text-sm text-neutral-300">{item.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              </div>
-            </div>
+            <AnalysisResults analysis={analysis} requirements={requirements} resumeItems={resumeItems} />
           )}
 
           {!analysis && (
@@ -246,6 +182,85 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
             {analysis?.status === 'done' ? 'Re-run analysis' : 'Run analysis'}
           </button>
         </footer>
+      </div>
+    </div>
+  )
+}
+
+interface AnalysisResultsProps {
+  analysis: MatchAnalysis
+  requirements: NonNullable<MatchAnalysis['requirements']>
+  resumeItems: NonNullable<MatchAnalysis['resume_items']>
+}
+
+/** Shared requirements-vs-resume report — used by the application
+ *  MatchReport modal and the listing detail view. */
+export function AnalysisResults({ analysis, requirements, resumeItems }: AnalysisResultsProps) {
+  const counts = requirements.reduce<Record<string, number>>((acc, r) => {
+    acc[r.verdict] = (acc[r.verdict] ?? 0) + 1
+    return acc
+  }, {})
+
+  return (
+    <div className="flex flex-col gap-4">
+      {analysis.summary && (
+        <p className="rounded-lg bg-neutral-800/60 p-3 text-sm text-neutral-200">
+          {analysis.summary}
+        </p>
+      )}
+      <div className="flex gap-3 text-xs">
+        <Chip label={`${counts.matched ?? 0} matched`} className={VERDICT_STYLES.matched} />
+        <Chip label={`${counts.partial ?? 0} partial`} className={VERDICT_STYLES.partial} />
+        <Chip label={`${counts.missing ?? 0} missing`} className={VERDICT_STYLES.missing} />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section>
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+            Job requirements
+          </h4>
+          <ul className="flex flex-col gap-2">
+            {requirements.map((req, i) => (
+              <li
+                key={i}
+                className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
+              >
+                <div className="flex items-start gap-2">
+                  <Chip
+                    label={req.verdict}
+                    className={VERDICT_STYLES[req.verdict] ?? VERDICT_STYLES.missing}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm">{req.text}</p>
+                    <p className="text-xs text-neutral-500">
+                      {req.kind} · {req.category}
+                    </p>
+                    {req.evidence && (
+                      <p className="mt-1 text-xs italic text-neutral-400">
+                        “{req.evidence}”
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+            Resume items
+          </h4>
+          <ul className="flex flex-col gap-1.5">
+            {resumeItems.map((item, i) => (
+              <li
+                key={i}
+                className="flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-950 px-2.5 py-1.5"
+              >
+                <Chip label={item.verdict} className={ITEM_STYLES[item.verdict]} />
+                <span className="text-sm text-neutral-300">{item.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
     </div>
   )

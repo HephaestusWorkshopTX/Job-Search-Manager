@@ -168,6 +168,16 @@ export interface ScoreBreakdown {
   weights?: Record<string, number>
 }
 
+export interface TailoredResume {
+  status: 'running' | 'done' | 'error'
+  /** Which step is running — e.g. 'writing'. */
+  stage?: string
+  started_at?: string
+  generated_at?: string
+  error?: string
+  markdown?: string
+}
+
 export interface JobListing {
   id: number
   source: string
@@ -179,6 +189,10 @@ export interface JobListing {
   description: string | null
   match_score: number | null
   match_breakdown: ScoreBreakdown | null
+  /** LLM requirements-vs-resume analysis (ancestry-style detail view). */
+  match_analysis: MatchAnalysis | null
+  /** LLM-generated tailored resume in Markdown. */
+  tailored_resume: TailoredResume | null
   salary_min: number | null
   salary_max: number | null
   salary_text: string | null
