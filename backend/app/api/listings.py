@@ -19,6 +19,7 @@ from app.models import (
     JobListingRead,
     JobSource,
     ListingStatus,
+    ResumeApplyIn,
     TrackedOrg,
     UserProfile,
     utcnow,
@@ -26,7 +27,7 @@ from app.models import (
 from app.services.ai import llm_available
 from app.services.ai.analysis import analyze_listing
 from app.services.ai.embeddings import similarity_scores
-from app.services.ai.tailor import generate_tailored_resume
+from app.services.ai.tailor import apply_tailored_resume, generate_tailored_resume
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.fetch_page import fetch_posting_text
 from app.services.jobsources.jobtext import core_text
@@ -389,7 +390,13 @@ def tailor_listing_resume(
     force: bool = False,
     session: Session = Depends(get_session),
 ) -> JobListing:
-    """Generate a tailored resume (Markdown) for this listing."""
+    """Phase 1: propose tailored-resume changes for user review.
+
+    Runs match analysis first if needed, then asks the LLM for a list of
+    surgical changes targeting partial/missing requirements. The result
+    lands as tailored_resume.status="review" — nothing is written to a
+    resume until the user approves changes via /resume/apply.
+    """
     listing = session.get(JobListing, listing_id)
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing not found")
@@ -403,6 +410,36 @@ def tailor_listing_resume(
     session.commit()
     session.refresh(listing)
     background_tasks.add_task(generate_tailored_resume, listing_id)
+    return listing
+
+
+@router.post("/{listing_id}/resume/apply", response_model=JobListingRead)
+def apply_listing_resume(
+    listing_id: int,
+    payload: ResumeApplyIn,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Phase 2: apply the user-approved (possibly edited) change list.
+
+    The client sends the full change objects — approved subset with any
+    hand edits — which become the writer's only instructions.
+    """
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if not llm_available():
+        raise HTTPException(status_code=503, detail="no LLM provider configured")
+    existing = listing.tailored_resume or {}
+    if existing.get("status") == "running" and not _stale_running(existing):
+        return listing
+    listing.tailored_resume = {"status": "running", "started_at": utcnow().isoformat()}
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    background_tasks.add_task(
+        apply_tailored_resume, listing_id, payload.changes, payload.structural
+    )
     return listing
 
 

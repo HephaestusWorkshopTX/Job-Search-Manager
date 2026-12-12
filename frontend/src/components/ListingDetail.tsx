@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import type { JobListing, MatchAnalysis } from '../types'
+import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { AnalysisResults } from './MatchReport'
 
 const POLL_MS = 4_000
@@ -9,6 +9,8 @@ const MAX_POLLS = 90 // ~6 min ceiling for slow local models
 const STAGE_LABELS: Record<string, string> = {
   extracting: 'extracting requirements from the posting',
   matching: 'matching requirements against your resume',
+  analyzing: 'checking match gaps',
+  planning: 'proposing resume changes',
   writing: 'writing tailored resume',
 }
 
@@ -28,13 +30,32 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [listing, setListing] = useState(initial)
   const [polls, setPolls] = useState(0)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<'analyze' | 'resume' | 'save' | 'dismiss' | null>(null)
+  const [busy, setBusy] = useState<'analyze' | 'resume' | 'apply' | 'save' | 'dismiss' | null>(null)
+  // Review drafts: id → {checked, detail} — seeded when a plan arrives,
+  // user can approve/decline/edit each proposed change Ancestry-style.
+  const [drafts, setDrafts] = useState<Record<string, { checked: boolean; detail: string }>>({})
   const [now, setNow] = useState(() => Date.now())
 
   const analysis = listing.match_analysis
   const tailored = listing.tailored_resume
   const analysisRunning = analysis?.status === 'running'
   const resumeRunning = tailored?.status === 'running'
+  const plan = tailored?.status === 'review' ? tailored.plan : undefined
+
+  // Seed edit drafts when a new plan lands (keyed by generation time so
+  // re-planning resets unchecked/edited state). Structural ids (s*) and
+  // gap-change ids (c*) never collide.
+  useEffect(() => {
+    if (!plan) return
+    setDrafts(
+      Object.fromEntries(
+        [...plan.changes, ...(plan.structural ?? [])].map((c) => [
+          c.id,
+          { checked: true, detail: c.detail },
+        ]),
+      ),
+    )
+  }, [tailored?.generated_at]) // eslint-disable-line react-hooks/exhaustive-deps
   const anyRunning = analysisRunning || resumeRunning
 
   // Refetch while either LLM job runs; both settle into the same row.
@@ -74,6 +95,33 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
     setActionError(null)
     try {
       setListing(await api.tailorListingResume(listing.id, force))
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'resume planning failed')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const applyChanges = async () => {
+    if (!plan) return
+    const all = [...plan.changes, ...(plan.structural ?? [])]
+    const approved = all.filter((c) => drafts[c.id]?.checked)
+    const changes = approved.filter((c) => !c.id.startsWith('s'))
+    const structural = approved.filter((c) => c.id.startsWith('s'))
+    if (approved.length === 0) {
+      setActionError('Approve at least one change, or re-plan.')
+      return
+    }
+    setBusy('apply')
+    setActionError(null)
+    try {
+      setListing(
+        await api.applyListingResume(
+          listing.id,
+          changes.map((c) => ({ ...c, detail: drafts[c.id]?.detail ?? c.detail })),
+          structural.map((c) => ({ ...c, detail: drafts[c.id]?.detail ?? c.detail })),
+        ),
+      )
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'resume generation failed')
     } finally {
@@ -176,15 +224,15 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                   : 'Run match analysis'}
             </button>
             <button
-              onClick={() => void runTailor(tailored?.status === 'done')}
+              onClick={() => void runTailor(true)}
               disabled={busy !== null || resumeRunning}
               className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium hover:bg-violet-500 disabled:opacity-50"
             >
               {resumeRunning
-                ? `Generating… ${STAGE_LABELS[tailored?.stage ?? ''] ?? ''}`
+                ? `Working… ${STAGE_LABELS[tailored?.stage ?? ''] ?? ''}`
                 : tailored?.status === 'done'
-                  ? 'Re-generate resume'
-                  : 'Generate tailored resume'}
+                  ? 'Re-plan resume'
+                  : 'Plan tailored resume'}
             </button>
             {listing.status === 'new' && (
               <>
@@ -239,7 +287,10 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
             </section>
           )}
 
-          {(resumeRunning || tailored?.status === 'error' || tailored?.status === 'done') && (
+          {(resumeRunning ||
+            tailored?.status === 'error' ||
+            tailored?.status === 'review' ||
+            tailored?.status === 'done') && (
             <section className="mt-6">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -274,6 +325,16 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                 <p className="text-sm text-red-400">
                   Resume generation failed: {tailored.error ?? 'unknown error'}
                 </p>
+              ) : tailored?.status === 'review' && plan ? (
+                <ResumePlanReview
+                  plan={plan}
+                  drafts={drafts}
+                  busy={busy === 'apply'}
+                  onDraft={(id, patch) =>
+                    setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }))
+                  }
+                  onApply={() => void applyChanges()}
+                />
               ) : (
                 tailored?.markdown && (
                   <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-4">
@@ -292,6 +353,145 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
           </button>
         </footer>
       </div>
+    </div>
+  )
+}
+
+interface ResumePlanReviewProps {
+  plan: NonNullable<import('../types').TailoredResume['plan']>
+  drafts: Record<string, { checked: boolean; detail: string }>
+  busy: boolean
+  onDraft: (id: string, patch: { checked?: boolean; detail?: string }) => void
+  onApply: () => void
+}
+
+/** Ancestry-style review: approve/decline/edit each proposed change
+ *  before any of them touch the resume. Gap-targeted edits and broader
+ *  structural suggestions render as separate lanes. */
+function ResumePlanReview({ plan, drafts, busy, onDraft, onApply }: ResumePlanReviewProps) {
+  const changes = plan.changes ?? []
+  const structural = plan.structural ?? []
+  const all = [...changes, ...structural]
+  const approvedCount = all.filter((c) => drafts[c.id]?.checked).length
+  if (all.length === 0) {
+    return (
+      <p className="rounded-lg border border-neutral-800 bg-neutral-950 p-3 text-sm text-neutral-400">
+        {plan.notes ||
+          `No gaps to address — your resume already covers all ${plan.gap_count ?? 0} flagged requirements.`}
+      </p>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-neutral-500">
+        {changes.length} gap-targeted change{changes.length === 1 ? '' : 's'}
+        {structural.length > 0 &&
+          ` · ${structural.length} structural suggestion${structural.length === 1 ? '' : 's'}`}{' '}
+        across {plan.gap_count ?? 'the'} match gap{(plan.gap_count ?? 0) === 1 ? '' : 's'}.
+        Uncheck to decline, edit the detail to adjust. Nothing is applied until you confirm.
+      </p>
+      {plan.notes && (
+        <p className="rounded-lg bg-neutral-800/60 p-2.5 text-xs text-neutral-300">
+          {plan.notes}
+        </p>
+      )}
+      {changes.length > 0 && (
+        <ChangeLane
+          title="Gap-targeted changes"
+          hint="Surgical edits aimed at the partial/missing requirements above."
+          chipClass="bg-violet-950 text-violet-300"
+          changes={changes}
+          drafts={drafts}
+          onDraft={onDraft}
+        />
+      )}
+      {structural.length > 0 && (
+        <ChangeLane
+          title="Structural suggestions"
+          hint="Broader rewrites — section moves, merges, cuts. Higher impact, review carefully."
+          chipClass="bg-amber-950 text-amber-300"
+          changes={structural}
+          drafts={drafts}
+          onDraft={onDraft}
+        />
+      )}
+      <div className="flex items-center gap-3">
+        <button
+          onClick={onApply}
+          disabled={busy || approvedCount === 0}
+          className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium hover:bg-violet-500 disabled:opacity-50"
+        >
+          {busy ? 'Writing resume…' : `Apply ${approvedCount} change${approvedCount === 1 ? '' : 's'}`}
+        </button>
+        {approvedCount === 0 && (
+          <span className="text-xs text-neutral-500">Approve at least one change to continue.</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+interface ChangeLaneProps {
+  title: string
+  hint: string
+  chipClass: string
+  changes: ResumeChange[]
+  drafts: Record<string, { checked: boolean; detail: string }>
+  onDraft: (id: string, patch: { checked?: boolean; detail?: string }) => void
+}
+
+function ChangeLane({ title, hint, chipClass, changes, drafts, onDraft }: ChangeLaneProps) {
+  return (
+    <div>
+      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+        {title}
+      </h4>
+      <p className="mb-2 text-xs text-neutral-600">{hint}</p>
+      <ul className="flex flex-col gap-2">
+        {changes.map((change) => {
+          const draft = drafts[change.id] ?? { checked: true, detail: change.detail }
+          return (
+            <li
+              key={change.id}
+              className={`rounded-lg border p-2.5 transition-colors ${
+                draft.checked
+                  ? 'border-neutral-700 bg-neutral-950'
+                  : 'border-neutral-800 bg-neutral-950/50 opacity-60'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft.checked}
+                  onChange={(e) => onDraft(change.id, { checked: e.target.checked })}
+                  className="mt-1 accent-sky-500"
+                  aria-label={`Include change: ${change.summary}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`rounded-full px-2 py-0.5 text-xs ${chipClass}`}>
+                      {change.action.replace(/_/g, ' ')}
+                    </span>
+                    {change.requirement && (
+                      <span className="text-xs text-neutral-500">
+                        gap: {change.requirement}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-sm text-neutral-200">{change.summary}</p>
+                  <textarea
+                    value={draft.detail}
+                    onChange={(e) => onDraft(change.id, { detail: e.target.value })}
+                    rows={Math.min(4, Math.max(1, Math.ceil(draft.detail.length / 90)))}
+                    className="mt-1.5 w-full resize-y rounded-md border border-neutral-800 bg-neutral-900 px-2 py-1 text-xs text-neutral-300 outline-none focus:border-sky-600"
+                    aria-label="Change detail"
+                  />
+                </div>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

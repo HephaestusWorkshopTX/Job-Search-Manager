@@ -1,7 +1,8 @@
 # Tailored resume
 
-Rewrite my resume for this specific job posting. Output ONLY the resume
-in Markdown — no commentary, no code fences, no YAML front matter.
+Rewrite my resume for this specific job posting by applying a specific
+set of approved changes — nothing more. Output ONLY the resume in
+Markdown — no commentary, no code fences, no YAML front matter.
 
 Job posting:
 {job_description}
@@ -9,19 +10,26 @@ Job posting:
 My resume:
 {resume_text}
 
+Approved gap-targeted changes — apply every one of these:
+{approved_changes}
+
+Approved structural changes — apply every one of these:
+{approved_structural}
+
 Rules:
 - Truthful: reorder, reword, and emphasize existing experience only —
   never invent skills, employers, titles, dates, metrics, or credentials.
-- Mirror the posting's language where my experience genuinely supports
-  it (keywords, tool names, domain terms) so ATS screens and recruiters
-  see the alignment.
 - Keep my real name and contact info from the resume header unchanged —
   the phone, email, links, and location lines must appear verbatim
   directly under my name.
-- Structure: professional summary (60 words or fewer, tailored to the
-  role), then experience with the strongest bullets first using an
-  "accomplished X, measured by Y, resulting in Z" style, then a skills
-  section, then education/certifications.
+- Preserve my resume's section structure, ordering, and level of detail
+  unless an approved change (targeted or structural) explicitly calls
+  for a different arrangement.
+- Mimic the voice of my existing resume exactly: reuse its phrasing
+  patterns, bullet style, tense, formatting conventions, and level of
+  formulation. If my bullets follow a pattern (e.g. "accomplished X,
+  measured by Y"), keep it; if my sections use specific names or my
+  summary has a characteristic cadence, preserve them.
+- Do not add sections, bullet points, or skills that no approved change
+  calls for. Do not trim content that no approved change calls for.
 - Use the numbers already in my resume; do not fabricate metrics.
-- Cut the least-relevant items rather than padding — the result should
-  read as one focused resume, not an everything-document.

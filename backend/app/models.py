@@ -344,6 +344,18 @@ class TrackedOrgUpdate(SQLModel):
     is_staffing: Optional[bool] = None
 
 
+class ResumeApplyIn(SQLModel):
+    """User-approved tailored-resume changes (possibly hand-edited).
+
+    Two lanes reviewed separately in the UI: `changes` are gap-targeted
+    edits, `structural` are broader rewrites. Each entry needs at least
+    `detail` — the literal text to insert or the rewrite instruction.
+    """
+
+    changes: list[dict] = []
+    structural: list[dict] = []
+
+
 class JobListingRead(SQLModel):
     id: int
     source: str

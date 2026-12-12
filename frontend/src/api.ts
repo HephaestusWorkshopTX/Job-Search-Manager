@@ -9,6 +9,7 @@ import type {
   ListingStatus,
   MailSource,
   Message,
+  ResumeChange,
   ResumeInfo,
   Thread,
   TrackedOrg,
@@ -159,6 +160,11 @@ export const api = {
   tailorListingResume: (id: number, force = false) =>
     request<JobListing>(`/listings/${id}/resume${force ? '?force=true' : ''}`, {
       method: 'POST',
+    }),
+  applyListingResume: (id: number, changes: ResumeChange[], structural: ResumeChange[] = []) =>
+    request<JobListing>(`/listings/${id}/resume/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ changes, structural }),
     }),
   listingResumePdfUrl: (id: number) => `/api/listings/${id}/resume.pdf`,
   saveListing: (id: number) =>

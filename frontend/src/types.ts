@@ -168,14 +168,32 @@ export interface ScoreBreakdown {
   weights?: Record<string, number>
 }
 
+/** One proposed resume change in a tailoring plan — user can approve,
+ *  decline, or edit `detail` before applying. */
+export interface ResumeChange {
+  id: string
+  requirement: string
+  action: string
+  summary: string
+  detail: string
+}
+
 export interface TailoredResume {
-  status: 'running' | 'done' | 'error'
-  /** Which step is running — e.g. 'writing'. */
+  status: 'running' | 'review' | 'done' | 'error'
+  /** Which step is running — 'analyzing' | 'planning' | 'writing'. */
   stage?: string
   started_at?: string
   generated_at?: string
   error?: string
   markdown?: string
+  plan?: {
+    changes: ResumeChange[]
+    /** Broader rewrites (restructure/merge/cut) — reviewed separately. */
+    structural?: ResumeChange[]
+    notes?: string
+    gap_count?: number
+  }
+  applied_changes?: ResumeChange[]
 }
 
 export interface JobListing {

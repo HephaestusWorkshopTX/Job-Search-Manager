@@ -1,12 +1,18 @@
-"""Tailored resume generation for a job listing.
+"""Tailored resume generation for a job listing — two phases.
 
-Runs as a background task (LLM call takes tens of seconds): feeds the
-listing's description plus the user's resume through the tailored-resume
-prompt and stores the Markdown result on JobListing.tailored_resume with
-the same status protocol as match_analysis. PDF rendering happens at
-request time from the stored Markdown (services.resume_pdf).
+Phase 1 (plan): the listing's match_analysis supplies the partial/missing
+requirements; an LLM proposes a short list of surgical, truthful changes
+("emphasize this bullet", "add Python to skills"). The plan lands on
+JobListing.tailored_resume as status="review" for the user to approve,
+decline, or edit — Ancestry-style.
+
+Phase 2 (apply): the user-approved change list (possibly hand-edited) is
+fed to the writer prompt, which applies ONLY those changes. Result is
+status="done" with Markdown; PDF rendering happens at request time
+(services.resume_pdf).
 """
 
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -17,6 +23,7 @@ from sqlmodel import Session, select
 from app.db import engine
 from app.models import JobListing, UserProfile
 from app.services.ai import LLMError, LLMNotConfigured, chat
+from app.services.ai.analysis import _extract_json, _run_listing_analysis
 from app.services.ai.prompts import render_prompt
 from app.services.resume import clean_resume_text
 
@@ -24,6 +31,7 @@ log = logging.getLogger(__name__)
 
 _MAX_DESC_CHARS = 40_000
 _MAX_RESUME_CHARS = 40_000
+_MAX_CHANGES = 12
 
 _EMAIL_OR_PHONE_RE = re.compile(r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}")
 _CONTACT_LINE_RE = re.compile(r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}")
@@ -32,6 +40,17 @@ _SECTION_RE = re.compile(
     r"skills|technical skills|selected publications|publications)\b",
     re.IGNORECASE,
 )
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _set_status(listing: JobListing, payload: dict[str, Any]) -> None:
+    listing.tailored_resume = payload
+
+
+# ─── Contact-info repair ─────────────────────────────────────────────
 
 
 def _header_lines(resume_text: str) -> list[str]:
@@ -79,42 +98,195 @@ def _ensure_contact_info(markdown: str, resume_text: str) -> str:
     return parts[0] + "\n" + "\n".join(contact) + "\n" + rest
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+# ─── Shared inputs ───────────────────────────────────────────────────
 
 
-def _set_status(listing: JobListing, payload: dict[str, Any]) -> None:
-    listing.tailored_resume = payload
-
-
-def _run_tailor(session: Session, listing: JobListing) -> None:
-    if not listing.description:
-        _set_status(
-            listing,
-            {
-                "status": "error",
-                "error": "no job description — fetch descriptions first",
-                "generated_at": _now(),
-            },
-        )
-        return
+def _resume_text(session: Session) -> str:
     profile = session.exec(select(UserProfile)).first()
-    resume_text = clean_resume_text(profile.resume_text) if profile else ""
-    if not resume_text:
-        _set_status(
-            listing,
+    return clean_resume_text(profile.resume_text) if profile else ""
+
+
+def _description(session: Session, listing: JobListing) -> str | None:
+    """Listing description, fetching the posting page as a fallback and
+    caching the text on the row (same rule as match analysis)."""
+    if listing.description:
+        return listing.description[:_MAX_DESC_CHARS]
+    if not listing.url:
+        return None
+    from app.services.jobsources.fetch_page import fetch_posting_text
+
+    fetched = fetch_posting_text(listing.url)
+    if not fetched:
+        return None
+    listing.description = fetched[:_MAX_DESC_CHARS]
+    session.add(listing)
+    session.commit()
+    return listing.description
+
+
+def _gaps(listing: JobListing) -> list[dict[str, Any]]:
+    """Partial/missing requirements from a completed match analysis —
+    the gaps the plan is allowed to address."""
+    analysis = listing.match_analysis or {}
+    if analysis.get("status") != "done":
+        return []
+    return [
+        {
+            "text": r.get("text"),
+            "verdict": r.get("verdict"),
+            "category": r.get("category"),
+        }
+        for r in analysis.get("requirements") or []
+        if isinstance(r, dict) and r.get("verdict") in ("partial", "missing")
+    ]
+
+
+def _error(listing: JobListing, message: str) -> None:
+    _set_status(
+        listing,
+        {"status": "error", "error": message, "generated_at": _now()},
+    )
+
+
+# ─── Phase 1: propose changes ────────────────────────────────────────
+
+
+def _normalize_list(raw: Any, id_prefix: str) -> list[dict[str, str]]:
+    """Coerce LLM plan output into stable {id, requirement, action,
+    summary, detail} dicts. Drops malformed entries, caps the count."""
+    out: list[dict[str, str]] = []
+    for i, c in enumerate(raw or []):
+        if not isinstance(c, dict):
+            continue
+        detail = str(c.get("detail") or "").strip()
+        summary = str(c.get("summary") or "").strip()
+        if not detail and not summary:
+            continue
+        out.append(
             {
-                "status": "error",
-                "error": "no resume uploaded — add one in Profile first",
-                "generated_at": _now(),
-            },
+                "id": f"{id_prefix}{i + 1}",
+                "requirement": str(c.get("requirement") or "").strip(),
+                "action": str(c.get("action") or "other").strip(),
+                "summary": summary or detail[:80],
+                "detail": detail or summary,
+            }
+        )
+        if len(out) >= _MAX_CHANGES:
+            break
+    return out
+
+
+def _run_plan(session: Session, listing: JobListing) -> None:
+    description = _description(session, listing)
+    resume_text = _resume_text(session)
+    if not description:
+        _error(listing, "no job description available — fetch descriptions first")
+        return
+    if not resume_text:
+        _error(listing, "no resume uploaded — add one in Profile first")
+        return
+
+    # The plan is gap-driven: make sure match analysis has run.
+    if (listing.match_analysis or {}).get("status") != "done":
+        _set_status(listing, {"status": "running", "stage": "analyzing", "started_at": _now()})
+        session.add(listing)
+        session.commit()
+        _run_listing_analysis(session, listing)
+        session.refresh(listing)
+    if (listing.match_analysis or {}).get("status") != "done":
+        _error(
+            listing,
+            "match analysis unavailable — run 'Run match analysis' first",
         )
         return
+
+    gaps = _gaps(listing)
+    _set_status(listing, {"status": "running", "stage": "planning", "started_at": _now()})
+    session.add(listing)
+    session.commit()
+
+    plan_text = chat(
+        [
+            {
+                "role": "system",
+                "content": "You output only valid JSON.",
+            },
+            {
+                "role": "user",
+                "content": render_prompt(
+                    "tailored-plan",
+                    job_description=description,
+                    resume_text=resume_text[:_MAX_RESUME_CHARS],
+                    gaps_json=json.dumps(gaps, indent=2),
+                ),
+            },
+        ],
+        temperature=0.2,
+        timeout=300.0,
+    )
+    parsed = _extract_json(plan_text) or {}
+    changes = _normalize_list(parsed.get("changes"), "c")
+    structural = _normalize_list(parsed.get("structural"), "s")
+    notes = str(parsed.get("notes") or "").strip() if isinstance(parsed, dict) else ""
 
     _set_status(
         listing,
-        {"status": "running", "stage": "writing", "started_at": _now()},
+        {
+            "status": "review",
+            "plan": {
+                "changes": changes,
+                "structural": structural,
+                "notes": notes,
+                "gap_count": len(gaps),
+            },
+            "generated_at": _now(),
+        },
     )
+
+
+# ─── Phase 2: apply approved changes ─────────────────────────────────
+
+
+def _sanitize_list(changes: Any, id_prefix: str) -> list[dict[str, str]]:
+    """Validate user-submitted changes (possibly hand-edited) before they
+    become writer instructions. Keeps the fields the prompt needs."""
+    out: list[dict[str, str]] = []
+    for c in changes or []:
+        if not isinstance(c, dict):
+            continue
+        detail = str(c.get("detail") or "").strip()
+        if not detail:
+            continue
+        out.append(
+            {
+                "id": str(c.get("id") or f"{id_prefix}{len(out) + 1}"),
+                "requirement": str(c.get("requirement") or "").strip(),
+                "action": str(c.get("action") or "other").strip(),
+                "summary": str(c.get("summary") or "").strip(),
+                "detail": detail,
+            }
+        )
+        if len(out) >= _MAX_CHANGES:
+            break
+    return out
+
+
+def _run_apply(
+    session: Session,
+    listing: JobListing,
+    approved: list[dict[str, str]],
+    approved_structural: list[dict[str, str]],
+) -> None:
+    description = _description(session, listing)
+    resume_text = _resume_text(session)
+    if not description:
+        _error(listing, "no job description available — fetch descriptions first")
+        return
+    if not resume_text:
+        _error(listing, "no resume uploaded — add one in Profile first")
+        return
+
+    _set_status(listing, {"status": "running", "stage": "writing", "started_at": _now()})
     session.add(listing)
     session.commit()
 
@@ -129,7 +301,9 @@ def _run_tailor(session: Session, listing: JobListing) -> None:
                 "content": render_prompt(
                     "tailored-resume",
                     resume_text=resume_text[:_MAX_RESUME_CHARS],
-                    job_description=listing.description[:_MAX_DESC_CHARS],
+                    job_description=description,
+                    approved_changes=json.dumps(approved, indent=2),
+                    approved_structural=json.dumps(approved_structural, indent=2),
                 ),
             },
         ],
@@ -138,32 +312,33 @@ def _run_tailor(session: Session, listing: JobListing) -> None:
     ).strip()
 
     if not markdown:
-        _set_status(
-            listing,
-            {
-                "status": "error",
-                "error": "resume generation returned empty output",
-                "generated_at": _now(),
-            },
-        )
+        _error(listing, "resume generation returned empty output")
         return
 
     markdown = _ensure_contact_info(markdown, resume_text)
 
     _set_status(
         listing,
-        {"status": "done", "markdown": markdown, "generated_at": _now()},
+        {
+            "status": "done",
+            "markdown": markdown,
+            "applied_changes": approved + approved_structural,
+            "generated_at": _now(),
+        },
     )
 
 
-def generate_tailored_resume(listing_id: int) -> None:
-    """Background entrypoint — owns its session, never raises."""
+# ─── Background entrypoints ──────────────────────────────────────────
+
+
+def _background(listing_id: int, work) -> None:
+    """Owns its session, never raises — shared by both phases."""
     with Session(engine) as session:
         listing = session.get(JobListing, listing_id)
         if listing is None:
             return
         try:
-            _run_tailor(session, listing)
+            work(session, listing)
         except (LLMNotConfigured, LLMError) as exc:
             log.warning("tailored resume failed for listing %s: %s", listing_id, exc)
             _set_status(
@@ -182,3 +357,26 @@ def generate_tailored_resume(listing_id: int) -> None:
             )
         session.add(listing)
         session.commit()
+
+
+def generate_tailored_resume(listing_id: int) -> None:
+    """Phase 1 entrypoint — propose changes for review."""
+    _background(listing_id, _run_plan)
+
+
+def apply_tailored_resume(
+    listing_id: int,
+    changes: list[dict[str, Any]],
+    structural: list[dict[str, Any]] | None = None,
+) -> None:
+    """Phase 2 entrypoint — apply the user-approved change lists."""
+    approved = _sanitize_list(changes, "c")
+    approved_structural = _sanitize_list(structural, "s")
+
+    def work(session: Session, listing: JobListing) -> None:
+        if not approved and not approved_structural:
+            _error(listing, "no changes selected — approve at least one")
+            return
+        _run_apply(session, listing, approved, approved_structural)
+
+    _background(listing_id, work)

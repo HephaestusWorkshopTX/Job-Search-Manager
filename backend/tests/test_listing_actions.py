@@ -291,33 +291,96 @@ class TestListingDetail:
         assert row.match_analysis["status"] == "error"
         assert "no job description" in row.match_analysis["error"]
 
-    def test_tailor_resume_and_pdf(self, client, session: Session, monkeypatch) -> None:
+    def test_tailor_plan_review_apply_and_pdf(
+        self, client, session: Session, monkeypatch
+    ) -> None:
         import app.services.ai.tailor as tailor_mod
 
         session.add(UserProfile(email="a@b.c", resume_text="python kubernetes"))
-        listing = self._listing(session, description="Need python and kubernetes.")
+        listing = self._listing(
+            session,
+            description="Need python and kubernetes.",
+            match_analysis={
+                "status": "done",
+                "requirements": [
+                    {
+                        "text": "Python",
+                        "kind": "must_have",
+                        "category": "skill",
+                        "verdict": "partial",
+                        "evidence": "",
+                    }
+                ],
+            },
+        )
         session.commit()
 
         monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
-        monkeypatch.setattr(
-            tailor_mod, "chat", lambda *a, **k: "# Jane Doe\n\n- Built python services"
+        replies = iter(
+            [
+                # Phase 1: change plan
+                '{"changes": [{"requirement": "Python", "action": "add_skill",'
+                ' "summary": "Add Python to skills", "detail": "add Python"}],'
+                ' "structural": [{"action": "rewrite", "summary": "Tighten summary",'
+                ' "detail": "rewrite summary focused on python"}],'
+                ' "notes": "two gaps"}',
+                # Phase 2: writer output
+                "# Jane Doe\n\njane@x.com | 555-123-4567\n\n- Built python services",
+            ]
         )
+        monkeypatch.setattr(tailor_mod, "chat", lambda *a, **k: next(replies))
 
         # PDF before generation → 409
         assert client.get(f"/api/listings/{listing.id}/resume.pdf").status_code == 409
 
+        # Phase 1 → review with the proposed plan
         resp = client.post(f"/api/listings/{listing.id}/resume")
+        assert resp.status_code == 200
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.tailored_resume["status"] == "review"
+        plan = row.tailored_resume["plan"]
+        assert len(plan["changes"]) == 1
+        assert plan["changes"][0]["id"] == "c1"
+        assert len(plan["structural"]) == 1
+        assert plan["structural"][0]["id"] == "s1"
+
+        # Phase 2 → apply only the gap change (structural declined)
+        resp = client.post(
+            f"/api/listings/{listing.id}/resume/apply",
+            json={"changes": plan["changes"], "structural": []},
+        )
         assert resp.status_code == 200
 
         session.expire_all()
         row = session.get(JobListing, listing.id)
         assert row.tailored_resume["status"] == "done"
         assert "Jane Doe" in row.tailored_resume["markdown"]
+        assert len(row.tailored_resume["applied_changes"]) == 1
 
         pdf = client.get(f"/api/listings/{listing.id}/resume.pdf")
         assert pdf.status_code == 200
         assert pdf.headers["content-type"] == "application/pdf"
         assert pdf.content[:5] == b"%PDF-"
+
+    def test_apply_without_plan_changes_errors(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        session.add(UserProfile(email="a@b.c", resume_text="python"))
+        listing = self._listing(session, description="python job")
+        session.commit()
+        monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
+
+        resp = client.post(
+            f"/api/listings/{listing.id}/resume/apply",
+            json={"changes": [], "structural": []},
+        )
+        assert resp.status_code == 200
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.tailored_resume["status"] == "error"
+        assert "no changes" in row.tailored_resume["error"]
 
     def test_application_listing_link(self, client, session: Session) -> None:
         listing = self._listing(session)
