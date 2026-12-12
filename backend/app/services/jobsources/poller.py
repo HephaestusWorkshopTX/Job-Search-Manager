@@ -22,6 +22,7 @@ from app.services.jobsources.location import (
 )
 from app.services.jobsources.location_llm import llm_location_filter
 from app.services.jobsources.role import (
+    RoleFilter,
     is_excluded_title,
     parse_excluded_keywords,
     parse_role_keywords,
@@ -30,7 +31,11 @@ from app.services.jobsources.role import (
 from app.services.jobsources.role_llm import llm_role_filter
 from app.services.jobsources.registry import detect_adapter
 from app.services.jobsources.salary import extract_salary
-from app.services.jobsources.scoring import SCORE_VERSION, corpus_df, match_score
+from app.services.jobsources.scoring import (
+    SCORE_VERSION,
+    blended_score,
+    corpus_df,
+)
 
 log = logging.getLogger(__name__)
 
@@ -185,15 +190,17 @@ def _maybe_score(
     df: dict[str, int],
     n_docs: int,
     resume_vec: list[float] | None,
+    role_kw: RoleFilter | None,
 ) -> None:
-    """Fill match_score once a description exists.
+    """Fill match_score + match_breakdown once a description exists.
 
-    Prefers embedding cosine vs the resume; falls back to IDF-weighted
-    keyword coverage when embeddings are unavailable.
+    Blends semantic cosine (when embeddings are available), IDF keyword
+    coverage, and role-domain phrase coverage — no single signal can
+    bury a strong match on its own.
     """
     if not listing.description or listing.match_score is not None:
         return
-    score = None
+    semantic = None
     if resume_vec is not None:
         try:
             import json
@@ -211,13 +218,20 @@ def _maybe_score(
             if 0 in refreshed:
                 listing.embedding = json.dumps(vec)
                 listing.embedding_hash = keys[0]
-            score = round(100 * cosine(resume_vec, vec), 1)
+            semantic = round(100 * cosine(resume_vec, vec), 1)
         except Exception:
-            score = None
-    if score is None:
-        score = match_score(listing.description, resume_text, df, n_docs)
+            semantic = None
+    score, breakdown = blended_score(
+        listing.description,
+        resume_text,
+        df,
+        n_docs,
+        semantic=semantic,
+        role_kw=role_kw,
+    )
     if score is not None:
         listing.match_score = score
+        listing.match_breakdown = breakdown
         listing.score_version = SCORE_VERSION
         session.add(listing)
 
@@ -295,7 +309,9 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
     for posting in accepted:
         listing, created = upsert_listing(session, org, adapter.name, posting)
         _maybe_describe(session, org, adapter, posting, listing, created, budget, client)
-        _maybe_score(session, listing, resume_text, df, len(descriptions), resume_vec)
+        _maybe_score(
+            session, listing, resume_text, df, len(descriptions), resume_vec, role_kw
+        )
         if created:
             stats.new += 1
         else:

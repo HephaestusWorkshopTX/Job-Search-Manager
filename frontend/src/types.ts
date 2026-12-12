@@ -152,6 +152,18 @@ export interface LLMSettings {
   providers: LLMProviderSetting[]
 }
 
+/** Per-component breakdown behind a listing's blended match_score.
+ * Component values are range-normalized 0-100; `raw` holds the
+ * unnormalized measurements. */
+export interface ScoreBreakdown {
+  semantic?: number | null
+  keywords?: number | null
+  domain?: number | null
+  raw?: { semantic?: number | null; keywords?: number | null; domain?: number | null }
+  score?: number
+  weights?: Record<string, number>
+}
+
 export interface JobListing {
   id: number
   source: string
@@ -162,6 +174,7 @@ export interface JobListing {
   location: string | null
   description: string | null
   match_score: number | null
+  match_breakdown: ScoreBreakdown | null
   salary_min: number | null
   salary_max: number | null
   salary_text: string | null

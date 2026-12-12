@@ -103,6 +103,11 @@ class JobListing(SQLModel, table=True):
     embedding: Optional[str] = None
     embedding_hash: Optional[str] = None
     score_version: Optional[int] = None
+    # Per-component score breakdown (semantic/keywords/domain + weights)
+    # behind match_score — powers the ancestry-style detail view.
+    match_breakdown: Optional[dict] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     salary_min: Optional[float] = None
     salary_max: Optional[float] = None
     salary_text: Optional[str] = None
@@ -335,6 +340,7 @@ class JobListingRead(SQLModel):
     location: Optional[str]
     description: Optional[str]
     match_score: Optional[float]
+    match_breakdown: Optional[dict]
     salary_min: Optional[float]
     salary_max: Optional[float]
     salary_text: Optional[str]

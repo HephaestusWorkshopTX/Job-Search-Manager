@@ -60,7 +60,7 @@ def parse_role_keywords(text: str | None) -> RoleFilter:
     return rf
 
 
-def _tok_match(keyword: str, title_token: str) -> bool:
+def tok_match(keyword: str, title_token: str) -> bool:
     """Fuzzy token match.
 
     Layers: exact → prefix-tolerant (science~scientist, engineer~
@@ -90,7 +90,7 @@ def role_match(title: str | None, rf: RoleFilter) -> bool | None:
         return False
     for phrase in rf.phrases:
         if all(
-            any(_tok_match(kt, tt) for tt in title_tokens) for kt in phrase
+            any(tok_match(kt, tt) for tt in title_tokens) for kt in phrase
         ):
             return True  # full phrase hit
     # Count distinct *title* tokens that match any keyword token — prevents
@@ -100,7 +100,7 @@ def role_match(title: str | None, rf: RoleFilter) -> bool | None:
         tt
         for tt in title_tokens
         if tt not in _TITLE_WORDS
-        and any(_tok_match(kt, tt) for kt in rf.tokens)
+        and any(tok_match(kt, tt) for kt in rf.tokens)
     }
     return len(matched_title_tokens) >= 2
 

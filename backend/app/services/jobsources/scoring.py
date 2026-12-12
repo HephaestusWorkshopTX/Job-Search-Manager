@@ -19,6 +19,7 @@ import re
 from collections import Counter
 
 from app.services.jobsources.jobtext import core_text
+from app.services.jobsources.role import RoleFilter
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{3,}")
 
@@ -66,7 +67,9 @@ def significant_terms(text: str | None) -> set[str]:
 # date/org stripping) before embedding or keyword scoring.
 # v3: order-independent section-aware core_text (applied to keyword scoring
 # too) + less aggressive clean_resume_text preserving domain/skill lines.
-SCORE_VERSION = 3
+# v4: blended score — semantic cosine + keyword coverage + role-domain
+# coverage, with per-component breakdown stored in match_breakdown.
+SCORE_VERSION = 4
 
 
 def corpus_df(descriptions: list[str | None]) -> dict[str, int]:
@@ -110,3 +113,104 @@ def match_score(
     if total <= 0:
         return None
     return round(100 * covered / total, 1)
+
+
+def domain_coverage(
+    job_text: str | None, rf: RoleFilter | None
+) -> float | None:
+    """0-100: share of configured role-domain phrases present in job text.
+
+    A phrase counts when every keyword token has an exact or
+    prefix-tolerant match among the job's significant terms — the same
+    tolerance as role_match's full-phrase rule, minus edit-distance
+    (descriptions have enough surface forms that spelling variants are
+    noise, and difflib over hundreds of terms per listing is too slow).
+    """
+    if rf is None or not rf.phrases or not job_text:
+        return None
+    terms = significant_terms(core_text(job_text))
+    if not terms:
+        return None
+    by_initial: dict[str, list[str]] = {}
+    for t in terms:
+        by_initial.setdefault(t[0], []).append(t)
+
+    def term_hit(keyword: str) -> bool:
+        if keyword in terms:
+            return True
+        for t in by_initial.get(keyword[0], ()):
+            shorter, longer = sorted((keyword, t), key=len)
+            if len(shorter) >= 4 and longer.startswith(shorter):
+                return True
+        return False
+
+    hits = sum(
+        1 for phrase in rf.phrases if all(term_hit(kt) for kt in phrase)
+    )
+    return round(100 * hits / len(rf.phrases), 1)
+
+
+# Ensemble weights for the deterministic listing score. Domain coverage
+# leads: it has the widest observed spread and measures fit against the
+# user's own curated role domains. Semantic cosine is kept but downweighted
+# — on real corpora it compresses into a ~10-point band and mostly
+# re-ranks the already-obvious.
+BLEND_WEIGHTS = {"semantic": 0.30, "keywords": 0.30, "domain": 0.40}
+
+# Per-component calibration ranges (raw score → 0-100), measured over the
+# production listing corpus (~245 described postings, Dec 2025). Raw
+# components live in very different bands — semantic cosine spans ~52-66,
+# keyword coverage ~3-18, domain coverage ~0-56 — so blending raw values
+# would let semantic dominate by scale alone. Values outside the range
+# clamp to 0/100. Revisit if the corpus or resume changes materially.
+COMPONENT_RANGES = {
+    "semantic": (53.5, 64.5),
+    "keywords": (6.3, 15.3),
+    "domain": (0.0, 32.8),
+}
+
+
+def _normalize_component(name: str, value: float) -> float:
+    lo, hi = COMPONENT_RANGES.get(name, (0.0, 100.0))
+    if hi <= lo:
+        return value
+    return round(min(100.0, max(0.0, 100 * (value - lo) / (hi - lo))), 1)
+
+
+def blended_score(
+    job_text: str | None,
+    resume_text: str | None,
+    df: dict[str, int] | None = None,
+    n_docs: int = 0,
+    *,
+    semantic: float | None = None,
+    role_kw: RoleFilter | None = None,
+) -> tuple[float | None, dict]:
+    """Blend available components into one 0-100 score + breakdown.
+
+    Each raw component is range-normalized via COMPONENT_RANGES, then
+    combined with weights renormalized over the components that exist —
+    a missing embedding API degrades to keyword+domain rather than
+    nothing. The breakdown stores normalized components (what fed the
+    blend), the raw values, the final score, and weights used.
+    """
+    raw = {
+        "semantic": semantic,
+        "keywords": match_score(job_text, resume_text, df, n_docs),
+        "domain": domain_coverage(job_text, role_kw),
+    }
+    present = {k: v for k, v in raw.items() if v is not None}
+    if not present:
+        return None, {}
+    normalized = {
+        k: _normalize_component(k, v) for k, v in present.items()
+    }
+    total_w = sum(BLEND_WEIGHTS[k] for k in present)
+    score = round(
+        sum(normalized[k] * BLEND_WEIGHTS[k] for k in present) / total_w, 1
+    )
+    breakdown = dict(normalized)
+    breakdown["raw"] = dict(present)
+    breakdown["score"] = score
+    breakdown["weights"] = {k: BLEND_WEIGHTS[k] for k in present}
+    return score, breakdown

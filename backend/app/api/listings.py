@@ -29,7 +29,12 @@ from app.services.jobsources.jobtext import core_text
 from app.services.jobsources.poller import PollStats, poll_all
 from app.services.jobsources.registry import detect_adapter
 from app.services.jobsources.salary import extract_salary
-from app.services.jobsources.scoring import SCORE_VERSION, corpus_df, match_score
+from app.services.jobsources.role import parse_role_keywords
+from app.services.jobsources.scoring import (
+    SCORE_VERSION,
+    blended_score,
+    corpus_df,
+)
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 log = logging.getLogger(__name__)
@@ -135,6 +140,7 @@ def _score_listings(session: Session, *, force: bool) -> dict:
     from app.services.resume import clean_resume_text
 
     resume_text = clean_resume_text(profile.resume_text) if profile else None
+    role_kw = parse_role_keywords(profile.role_domains if profile else None)
     # Score everything with a description — filtered rows keep correct
     # scores so a Restore shows the right number.
     listings = session.exec(
@@ -162,13 +168,17 @@ def _score_listings(session: Session, *, force: bool) -> dict:
     df = corpus_df([l.description for l in stale])
     scored = 0
     for i, listing in enumerate(stale):
-        score = (
-            semantic[i]
-            if semantic is not None
-            else match_score(listing.description, resume_text, df, len(stale))
+        score, breakdown = blended_score(
+            listing.description,
+            resume_text,
+            df,
+            len(stale),
+            semantic=semantic[i] if semantic is not None else None,
+            role_kw=role_kw,
         )
         if score is not None and score != listing.match_score:
             listing.match_score = score
+        listing.match_breakdown = breakdown or None
         if listing.score_version != SCORE_VERSION:
             listing.score_version = SCORE_VERSION
         session.add(listing)
@@ -178,7 +188,7 @@ def _score_listings(session: Session, *, force: bool) -> dict:
         "scored": scored,
         "total": len(listings),
         "stale": len(stale),
-        "method": "semantic" if semantic is not None else "keyword",
+        "method": "blend" if semantic is not None else "blend-keyword",
     }
 
 
@@ -231,6 +241,9 @@ def _enrich_worker() -> None:
             from app.services.resume import clean_resume_text
 
             resume_text = clean_resume_text(profile.resume_text) if profile else None
+            role_kw = parse_role_keywords(
+                profile.role_domains if profile else None
+            )
             orgs = {o.id: o for o in session.exec(select(TrackedOrg)).all()}
             listings = session.exec(
                 select(JobListing).where(
@@ -259,9 +272,12 @@ def _enrich_worker() -> None:
                                     listing.salary_max = sal.max
                                     listing.salary_text = sal.text
                         if text and resume_text:
-                            listing.match_score = match_score(
-                                text, resume_text, df, n_docs
+                            score, breakdown = blended_score(
+                                text, resume_text, df, n_docs, role_kw=role_kw
                             )
+                            if score is not None:
+                                listing.match_score = score
+                            listing.match_breakdown = breakdown or None
                         listing.score_version = SCORE_VERSION
                         session.add(listing)
                     except Exception:
@@ -280,8 +296,18 @@ def _enrich_worker() -> None:
                     log.warning("enrich semantic upgrade failed: %s", exc)
                     semantic = None
                 if semantic is not None:
-                    for listing, score in zip(described, semantic):
-                        listing.match_score = score
+                    for listing, sem in zip(described, semantic):
+                        score, breakdown = blended_score(
+                            listing.description,
+                            resume_text,
+                            df,
+                            n_docs,
+                            semantic=sem,
+                            role_kw=role_kw,
+                        )
+                        if score is not None:
+                            listing.match_score = score
+                        listing.match_breakdown = breakdown or None
                         listing.score_version = SCORE_VERSION
                         session.add(listing)
             session.commit()
