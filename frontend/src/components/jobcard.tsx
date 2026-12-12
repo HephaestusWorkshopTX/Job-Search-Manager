@@ -80,7 +80,7 @@ export function ScoreStat({ score }: { score: number }) {
   return (
     <span
       className={`text-lg font-bold leading-none ${scoreStyle(score)}`}
-      title="Semantic similarity of this posting's job content to your resume"
+      title="Blended resume-match score (semantic + keywords + role domain)"
     >
       {score}%
       <span className="ml-1 text-xs font-normal text-neutral-500">match</span>

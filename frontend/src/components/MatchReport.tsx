@@ -5,6 +5,11 @@ import type { Application, MatchVerdict, ResumeItem } from '../types'
 const POLL_MS = 5_000
 const MAX_POLLS = 72 // ~6 min ceiling for slow local models
 
+const STAGE_LABELS: Record<string, string> = {
+  extracting: 'extracting requirements from the posting',
+  matching: 'matching requirements against your resume',
+}
+
 const VERDICT_STYLES: Record<MatchVerdict, string> = {
   matched: 'bg-emerald-950 text-emerald-300',
   partial: 'bg-amber-950 text-amber-300',
@@ -35,9 +40,23 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
   const [app, setApp] = useState(initial)
   const [polls, setPolls] = useState(0)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const notified = useRef(false)
 
   const analysis = app.match_analysis
+  const running = analysis?.status === 'running'
+
+  // Elapsed-time ticker while a run is in flight — two LLM passes can
+  // take minutes, so show the user it's alive and which step it's on.
+  useEffect(() => {
+    if (!running) return
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [running])
+  const elapsedSecs =
+    running && analysis?.started_at
+      ? Math.max(0, Math.floor((now - new Date(analysis.started_at).getTime()) / 1000))
+      : null
 
   // Poll while the backend analysis is running; notify parent once when
   // it settles so pipeline cards pick up the result.
@@ -115,6 +134,10 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
             <div className="flex flex-col items-center gap-2 py-10 text-center">
               <div className="h-6 w-6 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
               <p className="text-sm text-neutral-300">Analyzing with LLM…</p>
+              <p className="text-xs text-neutral-400">
+                {STAGE_LABELS[analysis.stage ?? ''] ?? 'getting started'}
+                {elapsedSecs != null && ` · ${elapsedSecs}s elapsed`}
+              </p>
               <p className="text-xs text-neutral-500">
                 Local models can take a couple of minutes per pass.
               </p>

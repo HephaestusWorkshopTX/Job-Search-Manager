@@ -42,6 +42,7 @@ def _migrate_sqlite(engine) -> None:
         "application": {
             "kind": "TEXT NOT NULL DEFAULT 'JOB'",
             "match_analysis": "TEXT",
+            "match_score": "REAL",
         },
         "trackedorg": {
             "careers_url": "TEXT",

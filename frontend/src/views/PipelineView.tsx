@@ -2,8 +2,13 @@ import { useState } from 'react'
 import { api, type ApplicationInput } from '../api'
 import type { Application, ApplicationKind, ApplicationStage } from '../types'
 import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER, SourceBadge } from '../components/badges'
-import { CARD_CLASS, LocationMeta, timeAgo } from '../components/jobcard'
+import { CARD_CLASS, LocationMeta, ScoreStat, timeAgo } from '../components/jobcard'
 import { MatchReport } from '../components/MatchReport'
+
+// Stages that stay on the main board: the apply queue (saved) plus
+// anything needing attention (screen/interview/offer). Applied-with-no-
+// response and closed stages collapse into a drawer at the bottom.
+const TOP_STAGES: ApplicationStage[] = ['saved', 'screen', 'interview', 'offer']
 
 interface PipelineViewProps {
   applications: Application[]
@@ -35,6 +40,12 @@ export function PipelineView({
 }: PipelineViewProps) {
   const visible = kind ? applications.filter((a) => a.kind === kind) : applications
   const stageOrder = kind === 'staffing' ? STAFFING_STAGE_ORDER : STAGE_ORDER
+  const topStages = stageOrder.filter((s) => TOP_STAGES.includes(s))
+  const bottomStages = stageOrder.filter((s) => !TOP_STAGES.includes(s))
+  const bottomCount = bottomStages.reduce(
+    (n, s) => n + visible.filter((a) => a.stage === s).length,
+    0,
+  )
   const [pendingId, setPendingId] = useState<number | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
@@ -135,7 +146,32 @@ export function PipelineView({
       )}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {stageOrder.map((stage) => {
+        {topStages.map(renderStage)}
+      </div>
+
+      {bottomCount > 0 && (
+        <details className="rounded-xl border border-neutral-800 bg-neutral-900/30">
+          <summary className="cursor-pointer px-4 py-3 text-sm text-neutral-400 hover:text-neutral-200">
+            {bottomStages.map((s) => STAGE_LABELS[s]).join(' · ')}
+            <span className="ml-2 text-xs text-neutral-500">({bottomCount})</span>
+          </summary>
+          <div className="grid gap-4 border-t border-neutral-800 p-3 md:grid-cols-2 xl:grid-cols-4">
+            {bottomStages.map(renderStage)}
+          </div>
+        </details>
+      )}
+
+      {matchApp && (
+        <MatchReport
+          app={matchApp}
+          onClose={() => setMatchApp(null)}
+          onChanged={() => void onChanged?.()}
+        />
+      )}
+    </div>
+  )
+
+  function renderStage(stage: ApplicationStage) {
           const items = visible.filter((a) => a.stage === stage)
           return (
             <section key={stage} className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
@@ -175,6 +211,7 @@ export function PipelineView({
                       <p className="mt-1 text-sm font-medium text-neutral-200">{roleLabel}</p>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                      {app.match_score != null && <ScoreStat score={app.match_score} />}
                       <LocationMeta location={app.location} />
                       {matchStatus === 'done' && (
                         <span className="text-xs text-emerald-400">match report ready</span>
@@ -215,16 +252,5 @@ export function PipelineView({
               </ul>
             </section>
           )
-        })}
-      </div>
-
-      {matchApp && (
-        <MatchReport
-          app={matchApp}
-          onClose={() => setMatchApp(null)}
-          onChanged={() => void onChanged?.()}
-        />
-      )}
-    </div>
-  )
+  }
 }

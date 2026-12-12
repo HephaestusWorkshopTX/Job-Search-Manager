@@ -158,6 +158,20 @@ def _run_analysis(session: Session, app: Application) -> None:
         )
         return
 
+    # Publish per-step progress so the UI can show which pass is running
+    # instead of an opaque spinner for minutes.
+    started_at = (app.match_analysis or {}).get("started_at") or _now()
+
+    def _progress(stage: str) -> None:
+        app.match_analysis = {
+            "status": "running",
+            "stage": stage,
+            "started_at": started_at,
+        }
+        session.add(app)
+        session.commit()
+
+    _progress("extracting")
     requirements_text = chat(
         [
             {"role": "system", "content": "You output only valid JSON."},
@@ -182,6 +196,7 @@ def _run_analysis(session: Session, app: Application) -> None:
         )
         return
 
+    _progress("matching")
     match_text = chat(
         [
             {"role": "system", "content": "You output only valid JSON."},

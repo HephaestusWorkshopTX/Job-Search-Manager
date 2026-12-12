@@ -26,7 +26,11 @@ from app.services.ai.embeddings import similarity_scores
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.fetch_page import fetch_posting_text
 from app.services.jobsources.jobtext import core_text
-from app.services.jobsources.poller import PollStats, poll_all
+from app.services.jobsources.poller import (
+    PollStats,
+    poll_all,
+    sync_application_score,
+)
 from app.services.jobsources.registry import detect_adapter
 from app.services.jobsources.salary import extract_salary
 from app.services.jobsources.role import parse_role_keywords
@@ -182,6 +186,7 @@ def _score_listings(session: Session, *, force: bool) -> dict:
         if listing.score_version != SCORE_VERSION:
             listing.score_version = SCORE_VERSION
         session.add(listing)
+        sync_application_score(session, listing)
         scored += 1
     session.commit()
     return {
@@ -278,6 +283,7 @@ def _enrich_worker() -> None:
                             if score is not None:
                                 listing.match_score = score
                             listing.match_breakdown = breakdown or None
+                            sync_application_score(session, listing)
                         listing.score_version = SCORE_VERSION
                         session.add(listing)
                     except Exception:
@@ -310,6 +316,7 @@ def _enrich_worker() -> None:
                         listing.match_breakdown = breakdown or None
                         listing.score_version = SCORE_VERSION
                         session.add(listing)
+                        sync_application_score(session, listing)
             session.commit()
     finally:
         with _enrich_lock:
@@ -336,6 +343,7 @@ def save_listing(
         stage=ApplicationStage.SAVED,
         url=listing.url,
         location=listing.location,
+        match_score=listing.match_score,
     )
     session.add(application)
     session.flush()

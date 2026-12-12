@@ -156,6 +156,41 @@ class TestListingActions:
         assert row.match_breakdown is not None
         assert "score" in row.match_breakdown
 
+    def test_save_copies_listing_match_score(self, client, session: Session) -> None:
+        listing = self._listing(session)
+        listing.match_score = 77.5
+        session.add(listing)
+        session.commit()
+
+        resp = client.post(f"/api/listings/{listing.id}/save")
+        assert resp.status_code == 201
+        assert resp.json()["match_score"] == 77.5
+
+    def test_rescore_propagates_score_to_application(
+        self, client, session: Session
+    ) -> None:
+        session.add(
+            UserProfile(email="a@b.c", resume_text="python kubernetes terraform")
+        )
+        listing = self._listing(session)
+        listing.description = "We need python and kubernetes experience."
+        listing.match_score = 1.0
+        listing.score_version = 0  # force stale → rescore recomputes
+        session.add(listing)
+        session.commit()
+        app_id = client.post(f"/api/listings/{listing.id}/save").json()["id"]
+
+        resp = client.post("/api/listings/score")
+        assert resp.status_code == 200
+
+        session.expire_all()
+        listing_score = session.get(JobListing, listing.id).match_score
+        app_score = session.exec(
+            select(Application).where(Application.id == app_id)
+        ).one().match_score
+        assert listing_score is not None
+        assert app_score == listing_score
+
     def test_score_is_stale_only_unless_forced(self, client, session: Session) -> None:
         from app.services.jobsources.scoring import SCORE_VERSION
 

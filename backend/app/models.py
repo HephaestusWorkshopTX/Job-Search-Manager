@@ -82,6 +82,10 @@ class Application(SQLModel, table=True):
     match_analysis: Optional[dict] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Blended resume-match score mirrored from the linked JobListing
+    # (joblisting.application_id → application.id) so pipeline cards show
+    # fit without a join. Synced wherever listing scores update.
+    match_score: Optional[float] = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

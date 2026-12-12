@@ -30,6 +30,8 @@ export interface ResumeItem {
 
 export interface MatchAnalysis {
   status: 'running' | 'done' | 'error'
+  /** Which LLM pass is running — 'extracting' | 'matching'. */
+  stage?: string
   started_at?: string
   analyzed_at?: string
   error?: string
@@ -50,6 +52,8 @@ export interface Application {
   location: string | null
   notes: string | null
   match_analysis: MatchAnalysis | null
+  /** Blended resume-match score mirrored from the linked listing. */
+  match_score: number | null
   created_at: string
   updated_at: string
 }

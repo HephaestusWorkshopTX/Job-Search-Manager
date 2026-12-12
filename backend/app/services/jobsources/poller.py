@@ -12,7 +12,14 @@ from dataclasses import dataclass, field
 import httpx
 from sqlmodel import Session, select
 
-from app.models import JobListing, ListingStatus, TrackedOrg, UserProfile, utcnow
+from app.models import (
+    Application,
+    JobListing,
+    ListingStatus,
+    TrackedOrg,
+    UserProfile,
+    utcnow,
+)
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.jobtext import core_text
 from app.services.jobsources.location import (
@@ -183,6 +190,17 @@ def _embed_or_none(text: str) -> list[float] | None:
         return None
 
 
+def sync_application_score(session: Session, listing: JobListing) -> None:
+    """Mirror a listing's match_score onto its linked application so
+    pipeline cards can show fit without joining at read time."""
+    if listing.application_id is None:
+        return
+    app = session.get(Application, listing.application_id)
+    if app is not None and app.match_score != listing.match_score:
+        app.match_score = listing.match_score
+        session.add(app)
+
+
 def _maybe_score(
     session: Session,
     listing: JobListing,
@@ -234,6 +252,7 @@ def _maybe_score(
         listing.match_breakdown = breakdown
         listing.score_version = SCORE_VERSION
         session.add(listing)
+        sync_application_score(session, listing)
 
 
 def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = None) -> OrgPollStats:

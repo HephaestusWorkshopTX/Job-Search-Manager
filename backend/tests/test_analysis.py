@@ -166,6 +166,44 @@ class TestAnalyzeApplication:
         result = session.get(Application, app.id).match_analysis
         assert result["status"] == "error"
 
+    def test_progress_stages_published_during_run(
+        self, session: Session, monkeypatch
+    ) -> None:
+        """The UI polls match_analysis while running — each LLM pass must
+        publish its stage so the modal isn't an opaque spinner."""
+        from app.db import engine
+
+        app = _app(session)
+        _profile(session)
+        session.add(
+            JobListing(
+                source="x", external_id="e", title="t", company="c",
+                url="https://x/1", application_id=app.id, description="desc",
+            )
+        )
+        session.commit()
+
+        responses = iter(
+            [
+                json.dumps({"requirements": [{"text": "R", "kind": "must_have", "category": "skill"}]}),
+                json.dumps({"matches": [], "resume_items": [], "summary": ""}),
+            ]
+        )
+        stages_seen: list[str | None] = []
+
+        def chat_spy(*a, **k):
+            with Session(engine) as s:
+                stages_seen.append(
+                    (s.get(Application, app.id).match_analysis or {}).get("stage")
+                )
+            return next(responses)
+
+        monkeypatch.setattr(analysis, "chat", chat_spy)
+        analysis.analyze_application(app.id)
+
+        # First chat call runs under "extracting", second under "matching".
+        assert stages_seen == ["extracting", "matching"]
+
     def test_missing_verdict_defaults_to_missing(self, session: Session, monkeypatch) -> None:
         app = _app(session)
         _profile(session)
