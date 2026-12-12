@@ -15,7 +15,9 @@ Rules:
 - Mirror the posting's language where my experience genuinely supports
   it (keywords, tool names, domain terms) so ATS screens and recruiters
   see the alignment.
-- Keep my real name and contact info from the resume header unchanged.
+- Keep my real name and contact info from the resume header unchanged —
+  the phone, email, links, and location lines must appear verbatim
+  directly under my name.
 - Structure: professional summary (60 words or fewer, tailored to the
   role), then experience with the strongest bullets first using an
   "accomplished X, measured by Y, resulting in Z" style, then a skills

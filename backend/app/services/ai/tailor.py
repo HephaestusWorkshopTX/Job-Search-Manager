@@ -8,6 +8,7 @@ request time from the stored Markdown (services.resume_pdf).
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -23,6 +24,59 @@ log = logging.getLogger(__name__)
 
 _MAX_DESC_CHARS = 40_000
 _MAX_RESUME_CHARS = 40_000
+
+_EMAIL_OR_PHONE_RE = re.compile(r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}")
+_CONTACT_LINE_RE = re.compile(r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}")
+_SECTION_RE = re.compile(
+    r"^\s*(professional summary|summary|experience|work experience|education|"
+    r"skills|technical skills|selected publications|publications)\b",
+    re.IGNORECASE,
+)
+
+
+def _header_lines(resume_text: str) -> list[str]:
+    """Non-empty lines before the first section heading — the resume
+    header block (name, tagline, contact, location)."""
+    lines = resume_text.splitlines()
+    end = len(lines)
+    for i, line in enumerate(lines):
+        if _SECTION_RE.match(line):
+            end = i
+            break
+    return [line.strip() for line in lines[:end] if line.strip()]
+
+
+def _contact_block(resume_text: str) -> list[str]:
+    """The header's contact line plus a trailing location line, if any."""
+    header = _header_lines(resume_text)
+    for i, line in enumerate(header):
+        if _CONTACT_LINE_RE.search(line):
+            block = [line]
+            # Location usually follows the contact line and carries no
+            # contact signal itself — include it when it's short.
+            if i + 1 < len(header) and len(header[i + 1]) <= 60:
+                block.append(header[i + 1])
+            return block
+    return []
+
+
+def _ensure_contact_info(markdown: str, resume_text: str) -> str:
+    """Reinsert the source resume's contact block when the LLM dropped it.
+
+    Models reliably keep the name but often lose the phone/email/links
+    line. If the output has neither an email nor a phone number, splice
+    the header's contact line in right after the name.
+    """
+    if _EMAIL_OR_PHONE_RE.search(markdown):
+        return markdown
+    contact = _contact_block(resume_text)
+    if not contact:
+        return markdown
+    parts = markdown.split("\n", 1)
+    rest = f"\n{parts[1]}" if len(parts) > 1 else ""
+    # Blank line after the spliced block so Markdown keeps the header
+    # together and separates it from the tagline/summary that follows.
+    return parts[0] + "\n" + "\n".join(contact) + "\n" + rest
 
 
 def _now() -> str:
@@ -93,6 +147,8 @@ def _run_tailor(session: Session, listing: JobListing) -> None:
             },
         )
         return
+
+    markdown = _ensure_contact_info(markdown, resume_text)
 
     _set_status(
         listing,
