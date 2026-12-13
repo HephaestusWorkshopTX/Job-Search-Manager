@@ -46,6 +46,7 @@ from app.services.jobsources.scoring import (
     blended_score,
     corpus_df,
 )
+from app.services.text import clean_title
 
 router = APIRouter(prefix="/listings", tags=["listings"])
 log = logging.getLogger(__name__)
@@ -197,7 +198,7 @@ def _ensure_application_listings(session: Session) -> int:
             continue
         listing = JobListing(
             source=app.source.value,
-            title=app.role,
+            title=clean_title(app.role),
             company=app.company,
             url=app.url,
             location=app.location,

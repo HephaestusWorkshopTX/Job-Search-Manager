@@ -24,6 +24,11 @@ class JobPosting:
     description: str | None = None
     posted_at: datetime | None = None
 
+    def __post_init__(self) -> None:
+        from app.services.text import clean_title
+
+        self.title = clean_title(self.title)
+
 
 class CareerAdapter(Protocol):
     """One career-platform family."""

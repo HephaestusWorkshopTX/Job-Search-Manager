@@ -20,6 +20,7 @@ from app.models import (
 )
 from app.services.gmail.client import ParsedMessage, extract_email_address
 from app.services.gmail.rules import normalize_company_name, sender_domain_labels
+from app.services.text import clean_title
 
 
 def suggest_application(
@@ -477,7 +478,7 @@ def ensure_application(
     if _NON_APPLICATION_RE.search(extract_text):
         return None
 
-    role = _extract_role(parsed.subject or "", extract_text)
+    role = clean_title(_extract_role(parsed.subject or "", extract_text)) or None
     org = _sender_tracked_org(parsed.sender, tracked_orgs)
     company = org.name if org else None
     if company is None:
