@@ -5,11 +5,30 @@ import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER, SourceBadge } from '..
 import { CARD_CLASS, LocationMeta, ScoreStat, timeAgo } from '../components/jobcard'
 import { MatchReport } from '../components/MatchReport'
 import { ListingDetail } from '../components/ListingDetail'
+import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 
-// Stages that stay on the main board: the apply queue (saved) plus
-// anything needing attention (screen/interview/offer). Applied-with-no-
-// response and closed stages collapse into a drawer at the bottom.
-const TOP_STAGES: ApplicationStage[] = ['saved', 'screen', 'interview', 'offer']
+// Board columns group stages: screening is the first interview step, so
+// screen+interview share one column. Offer and closed stages collapse
+// into a drawer at the bottom — offers are rare enough to not earn a
+// column of their own.
+interface StageColumn {
+  label: string
+  stages: ApplicationStage[]
+}
+
+const JOB_COLUMNS: StageColumn[] = [
+  { label: 'Saved', stages: ['saved'] },
+  { label: 'Applied', stages: ['applied'] },
+  { label: 'Interviews', stages: ['screen', 'interview'] },
+]
+
+// Staffing engagements don't "apply" — an engaged agency relationship is
+// Active. Same board otherwise.
+const STAFFING_COLUMNS: StageColumn[] = [
+  { label: 'Saved', stages: ['saved'] },
+  { label: 'Active', stages: ['active'] },
+  { label: 'Interviews', stages: ['screen', 'interview'] },
+]
 
 interface PipelineViewProps {
   applications: Application[]
@@ -41,8 +60,9 @@ export function PipelineView({
 }: PipelineViewProps) {
   const visible = kind ? applications.filter((a) => a.kind === kind) : applications
   const stageOrder = kind === 'staffing' ? STAFFING_STAGE_ORDER : STAGE_ORDER
-  const topStages = stageOrder.filter((s) => TOP_STAGES.includes(s))
-  const bottomStages = stageOrder.filter((s) => !TOP_STAGES.includes(s))
+  const columns = kind === 'staffing' ? STAFFING_COLUMNS : JOB_COLUMNS
+  const topStageSet = new Set(columns.flatMap((c) => c.stages))
+  const bottomStages = stageOrder.filter((s) => !topStageSet.has(s))
   const bottomCount = bottomStages.reduce(
     (n, s) => n + visible.filter((a) => a.stage === s).length,
     0,
@@ -52,6 +72,7 @@ export function PipelineView({
   const [showForm, setShowForm] = useState(false)
   const [matchApp, setMatchApp] = useState<Application | null>(null)
   const [detailListing, setDetailListing] = useState<JobListing | null>(null)
+  const resumeFp = useResumeFingerprint()
 
   const openMatch = async (app: Application) => {
     setActionError(null)
@@ -162,8 +183,8 @@ export function PipelineView({
         </p>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {topStages.map(renderStage)}
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {columns.map(renderColumn)}
       </div>
 
       {bottomCount > 0 && (
@@ -172,8 +193,10 @@ export function PipelineView({
             {bottomStages.map((s) => STAGE_LABELS[s]).join(' · ')}
             <span className="ml-2 text-xs text-neutral-500">({bottomCount})</span>
           </summary>
-          <div className="grid gap-4 border-t border-neutral-800 p-3 md:grid-cols-2 xl:grid-cols-4">
-            {bottomStages.map(renderStage)}
+          <div className="grid gap-4 border-t border-neutral-800 p-3 md:grid-cols-2 xl:grid-cols-3">
+            {bottomStages.map((s) =>
+              renderColumn({ label: STAGE_LABELS[s], stages: [s] }),
+            )}
           </div>
         </details>
       )}
@@ -196,20 +219,20 @@ export function PipelineView({
     </div>
   )
 
-  function renderStage(stage: ApplicationStage) {
+  function renderColumn(column: StageColumn) {
           // Best resume match first; unscored cards sink to the bottom,
           // ties break on most recently updated.
           const items = visible
-            .filter((a) => a.stage === stage)
+            .filter((a) => column.stages.includes(a.stage))
             .sort(
               (a, b) =>
                 (b.match_score ?? -1) - (a.match_score ?? -1) ||
                 b.updated_at.localeCompare(a.updated_at),
             )
           return (
-            <section key={stage} className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
+            <section key={column.label} className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3">
               <header className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-neutral-300">{STAGE_LABELS[stage]}</h3>
+                <h3 className="text-sm font-semibold text-neutral-300">{column.label}</h3>
                 <span className="text-xs text-neutral-500">{items.length}</span>
               </header>
               <ul className="flex flex-col gap-2">
@@ -219,6 +242,9 @@ export function PipelineView({
                   const isStaffing = app.kind === 'staffing'
                   const roleLabel = isStaffing && app.role === 'Staffing' ? 'Agency engagement' : app.role
                   const matchStatus = app.match_analysis?.status
+                  const reportStale =
+                    matchStatus === 'done' &&
+                    resumeArtifactStale(app.match_analysis?.resume_fingerprint, resumeFp)
                   return (
                   <li key={app.id} className={CARD_CLASS}>
                     <div className="flex items-baseline gap-2">
@@ -247,7 +273,18 @@ export function PipelineView({
                       {app.match_score != null && <ScoreStat score={app.match_score} />}
                       <LocationMeta location={app.location} />
                       {matchStatus === 'done' && (
-                        <span className="text-xs text-emerald-400">match report ready</span>
+                        <span
+                          className={
+                            reportStale ? 'text-xs text-amber-400' : 'text-xs text-emerald-400'
+                          }
+                          title={
+                            reportStale
+                              ? 'Resume changed since this report — open and re-run'
+                              : undefined
+                          }
+                        >
+                          {reportStale ? 'resume changed — re-run' : 'match report ready'}
+                        </span>
                       )}
                       {matchStatus === 'running' && (
                         <span className="text-xs text-amber-400">analyzing…</span>

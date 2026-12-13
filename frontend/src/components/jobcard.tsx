@@ -43,7 +43,9 @@ export type LocationType = 'remote' | 'hybrid' | 'onsite'
 export function locationType(location: string | null | undefined): LocationType | null {
   if (!location) return null
   const loc = location.toLowerCase()
-  if (/\bremote\b/.test(loc)) return 'remote'
+  // Mirrors backend _REMOTE_RE in services/jobsources/location.py —
+  // ADP requisitions say "Work from home, Virginia" without "remote".
+  if (/\bremote\b|\bwork[- ]from[- ]home\b/.test(loc)) return 'remote'
   if (/\bhybrid\b/.test(loc)) return 'hybrid'
   return 'onsite'
 }
