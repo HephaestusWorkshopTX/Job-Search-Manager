@@ -2,12 +2,14 @@ import type {
   Application,
   ApplicationKind,
   BlockedSender,
+  ApplicationMaterial,
   ApplicationStage,
   JobListing,
   JunkReason,
   LLMSettings,
   ListingStatus,
   MailSource,
+  MaterialKind,
   Message,
   ResumeChange,
   ResumeInfo,
@@ -172,6 +174,11 @@ export const api = {
       body: JSON.stringify({ changes, structural }),
     }),
   listingResumePdfUrl: (id: number) => `/api/listings/${id}/resume.pdf`,
+  updateListingResume: (id: number, markdown: string) =>
+    request<JobListing>(`/listings/${id}/resume`, {
+      method: 'PUT',
+      body: JSON.stringify({ markdown }),
+    }),
   saveListing: (id: number) =>
     request<Application>(`/listings/${id}/save`, { method: 'POST' }),
   dismissListing: (id: number) =>
@@ -194,6 +201,36 @@ export const api = {
     return response.json() as Promise<UserProfile>
   },
   getResume: () => request<ResumeInfo>('/profile/resume'),
+
+  listMaterials: (opts?: { kind?: MaterialKind; q?: string }) => {
+    const params = new URLSearchParams()
+    if (opts?.kind) params.set('kind', opts.kind)
+    if (opts?.q) params.set('q', opts.q)
+    const suffix = params.size ? `?${params}` : ''
+    return request<ApplicationMaterial[]>(`/materials${suffix}`)
+  },
+  createMaterial: (input: Partial<ApplicationMaterial> & { kind: MaterialKind; filename: string }) =>
+    request<ApplicationMaterial>('/materials', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  uploadMaterials: async (files: File[], kind: MaterialKind): Promise<ApplicationMaterial[]> => {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    form.append('kind', kind)
+    const response = await fetch(`${BASE}/materials/upload`, { method: 'POST', body: form })
+    if (!response.ok) {
+      throw new Error(`Request failed (${response.status}): ${await response.text()}`)
+    }
+    return response.json() as Promise<ApplicationMaterial[]>
+  },
+  updateMaterial: (id: number, patch: Partial<ApplicationMaterial>) =>
+    request<ApplicationMaterial>(`/materials/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  deleteMaterial: (id: number) =>
+    request<void>(`/materials/${id}`, { method: 'DELETE' }),
   addMissingSkill: (phrase: string) =>
     request<{ missing_skills: string[] }>('/profile/missing-skills', {
       method: 'POST',

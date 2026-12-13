@@ -479,3 +479,87 @@ class TrackedOrgRead(SQLModel):
     is_staffing: bool = False
     is_consulting: bool = False
     created_at: datetime
+
+
+class MaterialKind(str, Enum):
+    RESUME = "resume"
+    COVER_LETTER = "cover_letter"
+
+
+class MaterialOrigin(str, Enum):
+    UPLOADED = "uploaded"
+    GENERATED = "generated"
+    IMPORTED = "imported"
+
+
+class ApplicationMaterial(SQLModel, table=True):
+    """One application artifact — a resume or cover letter the user wrote,
+    uploaded, or the system generated.
+
+    `text` holds the editable content (extracted from the uploaded file or
+    produced by generation); role/company/notes give retrieval enough
+    context to find "past BME cover letters" as style references for
+    tailored documents. application_id/listing_id link it to the job it
+    was written for, when known.
+    """
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    kind: MaterialKind = Field(index=True)
+    filename: str
+    text: str = ""
+    origin: MaterialOrigin = Field(default=MaterialOrigin.UPLOADED)
+    role: Optional[str] = None
+    company: Optional[str] = None
+    notes: Optional[str] = None
+    application_id: Optional[int] = Field(
+        default=None, foreign_key="application.id", index=True
+    )
+    listing_id: Optional[int] = Field(
+        default=None, foreign_key="joblisting.id", index=True
+    )
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class MaterialCreate(SQLModel):
+    kind: MaterialKind = MaterialKind.RESUME
+    filename: str = "untitled"
+    text: str = ""
+    origin: MaterialOrigin = MaterialOrigin.UPLOADED
+    role: Optional[str] = None
+    company: Optional[str] = None
+    notes: Optional[str] = None
+    application_id: Optional[int] = None
+    listing_id: Optional[int] = None
+
+
+class MaterialUpdate(SQLModel):
+    kind: Optional[MaterialKind] = None
+    filename: Optional[str] = None
+    text: Optional[str] = None
+    role: Optional[str] = None
+    company: Optional[str] = None
+    notes: Optional[str] = None
+    application_id: Optional[int] = None
+    listing_id: Optional[int] = None
+
+
+class MaterialRead(SQLModel):
+    id: int
+    kind: MaterialKind
+    filename: str
+    text: str
+    origin: MaterialOrigin
+    role: Optional[str]
+    company: Optional[str]
+    notes: Optional[str]
+    application_id: Optional[int]
+    listing_id: Optional[int]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ResumeMarkdownIn(SQLModel):
+    """Hand-edited tailored-resume body — persisted back onto the listing."""
+
+    markdown: str

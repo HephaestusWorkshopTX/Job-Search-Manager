@@ -5,18 +5,20 @@ import type { Thread } from './types'
 import { DashboardView } from './views/DashboardView'
 import { InboxView } from './views/InboxView'
 import { JobsView } from './views/JobsView'
+import { MaterialsView } from './views/MaterialsView'
 import { PipelineView } from './views/PipelineView'
 import { ProfileView } from './views/ProfileView'
 import { SettingsView } from './views/SettingsView'
 import { Logo } from './components/Logo'
 
-type Tab = 'dashboard' | 'pipeline' | 'staffing' | 'jobs' | 'inbox' | 'profile' | 'settings'
+type Tab = 'dashboard' | 'pipeline' | 'staffing' | 'jobs' | 'materials' | 'inbox' | 'profile' | 'settings'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'staffing', label: 'Staffing' },
   { id: 'pipeline', label: 'Tracked' },
   { id: 'jobs', label: 'Discover' },
+  { id: 'materials', label: 'Materials' },
   { id: 'inbox', label: 'Email' },
   { id: 'profile', label: 'Profile' },
   { id: 'settings', label: 'Settings' },
@@ -145,6 +147,7 @@ export default function App() {
         )}
         {tab === 'inbox' && <InboxView reviewSignal={reviewSignal} />}
         {tab === 'jobs' && <JobsView />}
+        {tab === 'materials' && <MaterialsView />}
       </main>
     </div>
   )

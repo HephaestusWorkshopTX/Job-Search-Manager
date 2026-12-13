@@ -20,6 +20,7 @@ from app.models import (
     JobSource,
     ListingStatus,
     ResumeApplyIn,
+    ResumeMarkdownIn,
     TrackedOrg,
     UserProfile,
     utcnow,
@@ -535,6 +536,32 @@ def apply_listing_resume(
     background_tasks.add_task(
         apply_tailored_resume, listing_id, payload.changes, payload.structural
     )
+    return listing
+
+
+@router.put("/{listing_id}/resume", response_model=JobListingRead)
+def update_listing_resume(
+    listing_id: int,
+    payload: ResumeMarkdownIn,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Persist hand edits to a generated tailored resume.
+
+    Generated markdown is editable in-app; saving writes it back onto
+    listing.tailored_resume so the PDF/markdown exports reflect edits.
+    """
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    tailored = dict(listing.tailored_resume or {})
+    if tailored.get("status") != "done":
+        raise HTTPException(status_code=409, detail="no tailored resume to edit")
+    tailored["markdown"] = payload.markdown
+    tailored["edited_at"] = utcnow().isoformat()
+    listing.tailored_resume = tailored
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
     return listing
 
 

@@ -37,6 +37,11 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   // user can approve/decline/edit each proposed change Ancestry-style.
   const [drafts, setDrafts] = useState<Record<string, { checked: boolean; detail: string }>>({})
   const [now, setNow] = useState(() => Date.now())
+  const [editingResume, setEditingResume] = useState(false)
+  const [resumeDraft, setResumeDraft] = useState('')
+  const [resumeSaving, setResumeSaving] = useState(false)
+  const [materialSaving, setMaterialSaving] = useState(false)
+  const [materialSaved, setMaterialSaved] = useState(false)
 
   const analysis = listing.match_analysis
   const tailored = listing.tailored_resume
@@ -135,6 +140,44 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
       setActionError(e instanceof Error ? e.message : 'resume generation failed')
     } finally {
       setBusy(null)
+    }
+  }
+
+  const saveResumeEdit = async () => {
+    setResumeSaving(true)
+    setActionError(null)
+    try {
+      setListing(await api.updateListingResume(listing.id, resumeDraft))
+      setEditingResume(false)
+      onChanged?.()
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'resume save failed')
+    } finally {
+      setResumeSaving(false)
+    }
+  }
+
+  const saveToMaterials = async () => {
+    const markdown = tailored?.markdown
+    if (!markdown) return
+    setMaterialSaving(true)
+    setActionError(null)
+    setMaterialSaved(false)
+    try {
+      await api.createMaterial({
+        kind: 'resume',
+        filename: `${listing.company} - ${listing.title} (tailored).md`,
+        text: markdown,
+        origin: 'generated',
+        role: listing.title,
+        company: listing.company,
+        listing_id: listing.id,
+      })
+      setMaterialSaved(true)
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'failed to save to materials')
+    } finally {
+      setMaterialSaving(false)
     }
   }
 
@@ -313,9 +356,9 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                   Tailored resume
                 </h3>
                 {tailored?.status === 'done' && tailored.markdown && (
-                  <div className="flex gap-2 text-xs">
+                  <div className="flex flex-wrap gap-2 text-xs">
                     <button
-                      onClick={() => downloadMarkdown(tailored.markdown!)}
+                      onClick={() => downloadMarkdown(tailored.markdown ?? '')}
                       className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
                     >
                       Download .md
@@ -328,6 +371,26 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                     >
                       View PDF
                     </a>
+                    <button
+                      onClick={() => {
+                        setResumeDraft(tailored.markdown ?? '')
+                        setEditingResume((v) => !v)
+                      }}
+                      className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
+                    >
+                      {editingResume ? 'Done editing' : 'Edit'}
+                    </button>
+                    <button
+                      onClick={() => void saveToMaterials()}
+                      disabled={materialSaving}
+                      className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
+                    >
+                      {materialSaving
+                        ? 'Saving…'
+                        : materialSaved
+                          ? 'Saved to materials ✓'
+                          : 'Save to materials'}
+                    </button>
                   </div>
                 )}
               </div>
@@ -357,6 +420,34 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                   }
                   onApply={() => void applyChanges()}
                 />
+              ) : editingResume && tailored?.markdown ? (
+                <div className="flex flex-col gap-2">
+                  <textarea
+                    value={resumeDraft}
+                    onChange={(e) => setResumeDraft(e.target.value)}
+                    rows={20}
+                    className="w-full rounded-lg border border-neutral-800 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => void saveResumeEdit()}
+                      disabled={resumeSaving}
+                      className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium hover:bg-sky-500 disabled:opacity-50"
+                    >
+                      {resumeSaving ? 'Saving…' : 'Save edits'}
+                    </button>
+                    <button
+                      onClick={() => setEditingResume(false)}
+                      className="rounded-lg px-3 py-1.5 text-sm text-neutral-400 hover:bg-neutral-800"
+                    >
+                      Cancel
+                    </button>
+                    <span className="text-xs text-neutral-500">
+                      Edits save back to this listing — PDF and .md export
+                      reflect them.
+                    </span>
+                  </div>
+                </div>
               ) : (
                 tailored?.markdown && (
                   <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-4">

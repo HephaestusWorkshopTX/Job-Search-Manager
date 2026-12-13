@@ -598,3 +598,52 @@ class TestEmbeddingStaleness:
         resp = client.post("/api/listings/score")
         assert resp.status_code == 200
         assert resp.json()["scored"] >= 1
+
+
+class TestResumeEdit:
+    _n = 0
+
+    def _listing(self, session: Session, tailored: dict | None) -> JobListing:
+        TestResumeEdit._n += 1
+        n = TestResumeEdit._n
+        listing = JobListing(
+            source="greenhouse",
+            external_id=f"r{n}",
+            title="Engineer",
+            company="Acme",
+            url=f"https://x/jobs/r{n}",
+            description="python job",
+            status=ListingStatus.NEW,
+            tailored_resume=tailored,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return listing
+
+    def test_edit_persists_markdown(self, client, session: Session) -> None:
+        listing = self._listing(
+            session, {"status": "done", "markdown": "# Old"}
+        )
+        resp = client.put(
+            f"/api/listings/{listing.id}/resume", json={"markdown": "# New"}
+        )
+        assert resp.status_code == 200
+        session.expire_all()
+        tailored = session.get(JobListing, listing.id).tailored_resume
+        assert tailored["markdown"] == "# New"
+        assert tailored["edited_at"]
+
+    def test_edit_requires_done_resume(self, client, session: Session) -> None:
+        listing = self._listing(session, {"status": "review", "plan": {}})
+        resp = client.put(
+            f"/api/listings/{listing.id}/resume", json={"markdown": "# X"}
+        )
+        assert resp.status_code == 409
+        listing2 = self._listing(session, None)
+        assert (
+            client.put(
+                f"/api/listings/{listing2.id}/resume", json={"markdown": "# X"}
+            ).status_code
+            == 409
+        )

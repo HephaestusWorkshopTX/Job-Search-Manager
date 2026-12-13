@@ -250,3 +250,21 @@ export interface JobListing {
   first_seen_at: string
   last_seen_at: string
 }
+
+export type MaterialKind = 'resume' | 'cover_letter'
+export type MaterialOrigin = 'uploaded' | 'generated' | 'imported'
+
+export interface ApplicationMaterial {
+  id: number
+  kind: MaterialKind
+  filename: string
+  text: string
+  origin: MaterialOrigin
+  role: string | null
+  company: string | null
+  notes: string | null
+  application_id: number | null
+  listing_id: number | null
+  created_at: string
+  updated_at: string
+}

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
-from app.api import applications, blocked, gmail, listings, profile, threads, tracked_orgs
+from app.api import applications, blocked, gmail, listings, materials, profile, threads, tracked_orgs
 from app.db import init_db
 from app.scheduler import start_scheduler, stop_scheduler
 
@@ -75,6 +75,7 @@ app.include_router(gmail.router, prefix="/api")
 app.include_router(tracked_orgs.router, prefix="/api")
 app.include_router(listings.router, prefix="/api")
 app.include_router(profile.router, prefix="/api")
+app.include_router(materials.router, prefix="/api")
 app.include_router(blocked.router, prefix="/api")
 
 
