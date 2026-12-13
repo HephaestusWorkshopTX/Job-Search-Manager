@@ -78,3 +78,7 @@ cd frontend && npm run build   # includes tsc typecheck
 | `prompts/` | LLM prompt library for planned AI features |
 | `caddy/` | Bundled-Caddy Caddyfile |
 | `archive/legacy-cli/` | Original Python scraper CLI (reference only) |
+
+---
+
+Licensed under the [MIT License](LICENSE). © 2026 Hephaestus Workshop.
