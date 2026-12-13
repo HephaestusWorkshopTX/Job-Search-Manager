@@ -4,6 +4,7 @@ import type {
   BlockedSender,
   ApplicationMaterial,
   ApplicationStage,
+  FormatFinding,
   JobListing,
   JunkReason,
   LLMSettings,
@@ -203,6 +204,15 @@ export const api = {
   },
   getResume: () => request<ResumeInfo>('/profile/resume'),
   resumeDownloadUrl: () => '/api/profile/resume/download',
+  resumeFormatReport: () =>
+    request<{ is_docx: boolean; findings: FormatFinding[] }>(
+      '/profile/resume/format-report',
+    ),
+  normalizeResume: (fix_ids: string[]) =>
+    request<{ applied: number; findings: FormatFinding[] }>(
+      '/profile/resume/normalize',
+      { method: 'POST', body: JSON.stringify({ fix_ids }) },
+    ),
 
   listMaterials: (opts?: { kind?: MaterialKind; q?: string }) => {
     const params = new URLSearchParams()

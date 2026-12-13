@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ResumeInfo, UserProfile } from '../types'
+import { ResumeFormatPanel } from './ResumeFormatPanel'
 
 function timeAgo(iso: string): string {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -105,6 +106,9 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
             {notice && <span className="text-xs text-emerald-400">{notice}</span>}
             {error && <span className="text-xs text-red-400">{error}</span>}
           </div>
+          {info?.filename?.toLowerCase().endsWith('.docx') && (
+            <ResumeFormatPanel />
+          )}
         </div>
       )}
     </div>

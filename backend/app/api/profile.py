@@ -22,6 +22,7 @@ from app.models import (
     LLMSettingsRead,
     LLMSettingsUpdate,
     MissingSkillIn,
+    NormalizeIn,
     ProfileRead,
     ProfileUpdate,
     ResumeRead,
@@ -269,6 +270,80 @@ def download_resume(session: Session = Depends(get_session)) -> Response:
             )
         },
     )
+
+
+@router.get("/resume/format-report")
+def resume_format_report(session: Session = Depends(get_session)) -> dict:
+    """Formatting inconsistency findings for the master .docx resume —
+    deterministic role-grouped style/format comparison, no LLM."""
+    profile = _profile_or_404(session)
+    from app.services import resume_docx, resume_format
+
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Formatting check requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    try:
+        findings = resume_format.analyze_docx(template)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"format analysis failed: {exc}"
+        ) from exc
+    return {"is_docx": True, "findings": findings}
+
+
+@router.post("/resume/normalize")
+def normalize_resume(
+    payload: NormalizeIn, session: Session = Depends(get_session)
+) -> dict:
+    """Apply selected formatting findings to the master .docx, then
+    re-extract resume text (bullet-prefix strips can alter it)."""
+    profile = _profile_for_write(session)
+    from app.services import resume_docx, resume_format
+
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Formatting fixes require a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    try:
+        data, applied = resume_format.apply_fixes(
+            template, payload.fix_ids
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"normalize failed: {exc}"
+        ) from exc
+    if applied == 0:
+        raise HTTPException(
+            status_code=422, detail="no matching formatting fixes"
+        )
+
+    template.write_bytes(data)
+    old_text = profile.resume_text
+    try:
+        profile.resume_text = extract_resume_text(
+            profile.resume_filename or "resume.docx", data
+        )
+    except ValueError:
+        pass  # keep prior extracted text if re-parse fails
+    profile.updated_at = utcnow()
+    if profile.resume_text != old_text:
+        _mark_scores_stale(session)
+    session.add(profile)
+    session.commit()
+
+    findings = resume_format.analyze_docx(template)
+    return {"applied": applied, "findings": findings}
 
 
 def _mask_key(key: str) -> str:

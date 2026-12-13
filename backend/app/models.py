@@ -455,6 +455,12 @@ class MissingSkillIn(SQLModel):
     phrase: str
 
 
+class NormalizeIn(SQLModel):
+    """Formatting findings to apply to the master .docx resume."""
+
+    fix_ids: list[str]
+
+
 class ResumeRead(SQLModel):
     filename: Optional[str]
     uploaded_at: Optional[datetime]

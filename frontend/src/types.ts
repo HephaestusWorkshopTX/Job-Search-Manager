@@ -152,6 +152,19 @@ export interface ResumeInfo {
   text: string | null
 }
 
+export interface FormatFinding {
+  id: string
+  role: string
+  title: string
+  detail: string
+  suggestion: string
+  fix: {
+    type: string
+    style?: string
+    paragraphs: number[]
+  }
+}
+
 export interface LLMProviderSetting {
   name: string
   base_url: string
