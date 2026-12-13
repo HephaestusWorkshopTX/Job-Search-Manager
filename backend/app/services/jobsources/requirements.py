@@ -411,6 +411,18 @@ def _missing_skill_flags(
     return flags
 
 
+def skill_covers_requirement(req_text: str, skill: str) -> bool:
+    """True when a saved skill phrase is fully covered by a requirement's
+    text — same alias/deplural/prefix tolerance as missing-skill flags,
+    applied phrase→requirement instead of phrase→JD-window. Used to let
+    profile overrides adjust report scores."""
+    skill_terms = _phrase_terms(skill)
+    if not skill_terms:
+        return False
+    req_terms = _phrase_terms(req_text)
+    return all(_term_covered(t, req_terms) for t in skill_terms)
+
+
 def fit_flags(
     job_text: str | None,
     resume_text: str | None,

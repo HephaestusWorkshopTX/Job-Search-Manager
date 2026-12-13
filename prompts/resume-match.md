@@ -23,6 +23,19 @@ For EVERY requirement (by index), decide:
   in `evidence`.
 - `missing` — nothing in the resume addresses it. `evidence` = "".
 
+Verdict calibration — do not punish brevity:
+
+- `partial` is for evidence of a *different or weaker* capability
+  (adjacent domain, junior-level work for a senior req, related tool
+  but not the named one). It is NOT for a resume that names the
+  skill/qualification but doesn't enumerate sub-details, specific
+  tools, or fine-grained specifics inside it. "Lists Excel" satisfies
+  "strong Excel skills including keyboard shortcuts" — the shortcut
+  detail is illustrative, not a separate checkable requirement.
+- When a requirement bundles several checkable items, verdict the
+  requirement as a whole: matched if the core ask is demonstrated,
+  partial only if a *major* component is absent or only adjacent.
+
 Then segment the resume into discrete items (bullets, roles, skills,
 certifications — skip contact info and section headers) and mark each:
 

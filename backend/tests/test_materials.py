@@ -120,3 +120,50 @@ class TestReportScore:
         assert (
             report_score([{"kind": "nice_to_have", "verdict": "partial"}]) == 50
         )
+
+    def test_report_score_profile_overrides(self) -> None:
+        from app.services.ai.analysis import report_score
+
+        reqs = [
+            {
+                "kind": "must_have",
+                "verdict": "missing",
+                "text": "US citizen required",
+            },
+            {
+                "kind": "must_have",
+                "verdict": "partial",
+                "text": "AWS experience",
+            },
+        ]
+        # Confirmed skills lift missing/partial verdicts to matched.
+        assert report_score(reqs, confirmed_skills=["US citizenship", "AWS"]) == 100
+        # Missing skills drag a matched verdict to zero.
+        assert (
+            report_score(
+                [
+                    {
+                        "kind": "must_have",
+                        "verdict": "matched",
+                        "text": "Kubernetes required",
+                    }
+                ],
+                missing_skills=["k8s"],
+            )
+            == 0
+        )
+        # Missing wins over confirmed when both fuzzy-hit the same req.
+        assert (
+            report_score(
+                [
+                    {
+                        "kind": "must_have",
+                        "verdict": "matched",
+                        "text": "AWS required",
+                    }
+                ],
+                missing_skills=["AWS"],
+                confirmed_skills=["AWS"],
+            )
+            == 0
+        )

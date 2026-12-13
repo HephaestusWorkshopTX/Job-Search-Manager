@@ -137,3 +137,67 @@ class TestMissingSkillScoring:
         assert "molecular sequencing" in labels
         # Master's requirement is met — no degree flag.
         assert all(f["code"] != "degree-gap" for f in row.match_breakdown["fit_flags"])
+
+
+class TestReportScoreOverrides:
+    def test_confirmed_skill_restamps_stored_report_score(
+        self, client: TestClient, session: Session, account
+    ) -> None:
+        listing = _listing(session)
+        listing.match_analysis = {
+            "status": "done",
+            "requirements": [
+                {
+                    "kind": "must_have",
+                    "verdict": "missing",
+                    "text": "US citizen required",
+                },
+                {
+                    "kind": "must_have",
+                    "verdict": "matched",
+                    "text": "Python required",
+                },
+            ],
+            "fit_score": 50,
+        }
+        session.add(listing)
+        session.commit()
+
+        resp = client.post(
+            "/api/profile/confirmed-skills",
+            json={"phrase": "US citizenship"},
+        )
+        assert resp.status_code == 200
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.match_analysis["fit_score"] == 100
+        # Verdicts stay resume-derived — only the score reflects overrides.
+        assert row.match_analysis["requirements"][0]["verdict"] == "missing"
+
+    def test_missing_skill_restamps_stored_report_score(
+        self, client: TestClient, session: Session, account
+    ) -> None:
+        listing = _listing(session)
+        listing.match_analysis = {
+            "status": "done",
+            "requirements": [
+                {
+                    "kind": "must_have",
+                    "verdict": "matched",
+                    "text": "Kubernetes required",
+                },
+            ],
+            "fit_score": 100,
+        }
+        session.add(listing)
+        session.commit()
+
+        resp = client.post(
+            "/api/profile/missing-skills", json={"phrase": "k8s"}
+        )
+        assert resp.status_code == 200
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.match_analysis["fit_score"] == 0

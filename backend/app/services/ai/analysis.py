@@ -22,6 +22,7 @@ from app.models import Application, JobListing, UserProfile
 from app.services.ai import LLMError, LLMNotConfigured, chat
 from app.services.ai.prompts import render_prompt
 from app.services.jobsources.fetch_page import fetch_posting_text
+from app.services.jobsources.requirements import skill_covers_requirement
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +139,8 @@ def _llm_analysis(
     description: str,
     resume_text: str,
     progress,
+    missing_skills: list[str] | None = None,
+    confirmed_skills: list[str] | None = None,
 ) -> dict[str, Any]:
     """Two-pass LLM analysis → done-payload fields.
 
@@ -192,7 +195,11 @@ def _llm_analysis(
         "resume_items": matched.get("resume_items") or [],
         # Deterministic verdict rollup is the displayed report score;
         # the LLM's holistic number is kept for comparison only.
-        "fit_score": report_score(requirements),
+        # Profile skill overrides count — the score reflects everything
+        # known about the candidate, not just resume-visible evidence.
+        "fit_score": report_score(
+            requirements, missing_skills, confirmed_skills
+        ),
         "llm_fit_score": _fit_score(matched.get("fit_score")),
         "summary": matched.get("summary", ""),
     }
@@ -210,27 +217,90 @@ _KIND_WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0, "responsibility": 1.0}
 _VERDICT_VALUES = {"matched": 1.0, "partial": 0.5, "missing": 0.0}
 
 
-def report_score(requirements: list[dict[str, Any]]) -> int | None:
+def _override_verdict(
+    req_text: str,
+    missing_skills: list[str] | None,
+    confirmed_skills: list[str] | None,
+) -> str | None:
+    """Profile adjudication of a requirement verdict.
+
+    missing_skills win over confirmed_skills when fuzzy matching hits
+    both — contradictory profile data shouldn't inflate the score.
+    """
+    if missing_skills and any(
+        skill_covers_requirement(req_text, s) for s in missing_skills
+    ):
+        return "missing"
+    if confirmed_skills and any(
+        skill_covers_requirement(req_text, s) for s in confirmed_skills
+    ):
+        return "matched"
+    return None
+
+
+def report_score(
+    requirements: list[dict[str, Any]],
+    missing_skills: list[str] | None = None,
+    confirmed_skills: list[str] | None = None,
+) -> int | None:
     """0-100 score derived from requirement verdicts.
 
     100 * sum(kind_weight * verdict_value) / sum(kind_weight) over
     requirements with a recognized verdict. None when nothing scored.
+    Profile missing/confirmed skills override the resume-derived verdict
+    so the score reflects everything known about the candidate.
     """
     earned = 0.0
     possible = 0.0
     for req in requirements or []:
-        value = _VERDICT_VALUES.get(req.get("verdict"))
+        verdict = req.get("verdict")
+        override = _override_verdict(
+            str(req.get("text") or ""), missing_skills, confirmed_skills
+        )
+        if override is not None:
+            verdict = override
+        value = _VERDICT_VALUES.get(verdict)
         if value is None:
             continue
         kind = req.get("kind")
         weight = _KIND_WEIGHTS.get(kind, 1.0)
-        if kind == "responsibility" and req.get("verdict") == "partial":
+        if kind == "responsibility" and verdict == "partial":
             value = 1.0
         earned += weight * value
         possible += weight
     if possible <= 0:
         return None
     return round(100 * earned / possible)
+
+
+def restamp_fit_scores(session: Session) -> int:
+    """Recompute stored report scores with the profile's current skill
+    overrides. Returns the number of analyses updated."""
+    profile = session.exec(select(UserProfile)).first()
+    missing = [str(s) for s in (profile.missing_skills or [])] if profile else []
+    confirmed = (
+        [str(s) for s in (profile.confirmed_skills or [])] if profile else []
+    )
+    if not missing and not confirmed:
+        return 0
+    updated = 0
+    for model in (Application, JobListing):
+        rows = session.exec(
+            select(model).where(model.match_analysis.is_not(None))
+        ).all()
+        for row in rows:
+            analysis = row.match_analysis or {}
+            if analysis.get("status") != "done":
+                continue
+            reqs = analysis.get("requirements") or []
+            score = report_score(reqs, missing, confirmed)
+            if score != analysis.get("fit_score"):
+                row.match_analysis = {**analysis, "fit_score": score}
+                session.add(row)
+                updated += 1
+    if updated:
+        session.commit()
+    return updated
 
 
 def _fit_score(value: Any) -> int | None:
@@ -256,6 +326,13 @@ def _execute_analysis(
     provider errors propagate to the caller's handler.
     """
     started_at = (obj.match_analysis or {}).get("started_at") or _now()
+    profile = session.exec(select(UserProfile)).first()
+    missing_skills = (
+        [str(s) for s in (profile.missing_skills or [])] if profile else None
+    )
+    confirmed_skills = (
+        [str(s) for s in (profile.confirmed_skills or [])] if profile else None
+    )
 
     def progress(stage: str) -> None:
         obj.match_analysis = {
@@ -267,7 +344,13 @@ def _execute_analysis(
         session.commit()
 
     try:
-        result = _llm_analysis(description, resume_text, progress)
+        result = _llm_analysis(
+            description,
+            resume_text,
+            progress,
+            missing_skills,
+            confirmed_skills,
+        )
     except _AnalysisError as exc:
         obj.match_analysis = {
             "status": "error",

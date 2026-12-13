@@ -29,6 +29,7 @@ from app.models import (
     UserProfile,
     utcnow,
 )
+from app.services.ai.analysis import restamp_fit_scores
 from app.services.gmail import tokens
 from app.services.jobsources.role import is_excluded_title, parse_excluded_keywords
 from app.services.resume import extract_resume_text
@@ -101,6 +102,8 @@ def upsert_profile(
         _mark_scores_stale(session)
     profile.updated_at = utcnow()
     session.commit()
+    if "missing_skills" in data or "confirmed_skills" in data:
+        restamp_fit_scores(session)
     session.refresh(profile)
     return profile
 
@@ -130,6 +133,7 @@ def add_missing_skill(
         profile.updated_at = utcnow()
         _mark_scores_stale(session)
         session.commit()
+        restamp_fit_scores(session)
         session.refresh(profile)
     return {"missing_skills": profile.missing_skills or []}
 
@@ -150,6 +154,7 @@ def remove_missing_skill(
         profile.updated_at = utcnow()
         _mark_scores_stale(session)
         session.commit()
+        restamp_fit_scores(session)
         session.refresh(profile)
     return {"missing_skills": profile.missing_skills or []}
 
@@ -171,6 +176,7 @@ def add_confirmed_skill(
         profile.updated_at = utcnow()
         _mark_scores_stale(session)
         session.commit()
+        restamp_fit_scores(session)
         session.refresh(profile)
     return {"confirmed_skills": profile.confirmed_skills or []}
 
@@ -191,6 +197,7 @@ def remove_confirmed_skill(
         profile.updated_at = utcnow()
         _mark_scores_stale(session)
         session.commit()
+        restamp_fit_scores(session)
         session.refresh(profile)
     return {"confirmed_skills": profile.confirmed_skills or []}
 

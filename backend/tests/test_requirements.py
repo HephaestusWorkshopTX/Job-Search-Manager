@@ -236,6 +236,19 @@ class TestFitFlags:
         )
         assert all(f["code"] != "missing-skill" for f in fit["flags"])
 
+    def test_skill_covers_requirement_tolerance(self) -> None:
+        from app.services.jobsources.requirements import skill_covers_requirement
+
+        assert skill_covers_requirement(
+            "US citizen or permanent resident", "US citizenship"
+        )
+        assert skill_covers_requirement(
+            "Kubernetes experience required", "k8s"
+        )
+        assert not skill_covers_requirement("AWS and GCP", "Azure")
+        # A broader saved phrase can't cover a narrower requirement.
+        assert not skill_covers_requirement("AWS", "AWS certification")
+
     def test_missing_skill_three_letter_acronym_matches(self) -> None:
         # "AWS" is 3 chars — must survive tokenization to be flaggable.
         jd = (
