@@ -424,7 +424,7 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
               >
                 <div className="flex items-start gap-2">
-                  <div className="flex items-baseline gap-1 pt-0.5">
+                  <div className="flex items-center gap-1 pt-0.5">
                     <span
                       title={`${req.verdict} — resume-vs-requirements verdict`}
                       className={`text-2xl leading-none ${
