@@ -424,44 +424,51 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
               >
                 <div className="flex items-start gap-2">
-                  <div className="flex items-center gap-1 pt-0.5">
-                    <span
-                      title={`${req.verdict} — resume-vs-requirements verdict`}
-                      className={`text-2xl leading-none ${
-                        VERDICT_GLYPH_STYLES[req.verdict] ?? 'text-neutral-400'
-                      } ${
-                        confirmedHits.length > 0 || missingHits.length > 0
-                          ? 'opacity-40'
-                          : ''
-                      }`}
-                    >
-                      {VERDICT_GLYPHS[req.verdict] ?? '•'}
-                    </span>
-                    {(confirmedHits.length > 0 || missingHits.length > 0) && (
+                  <div className="flex flex-col items-center gap-0 pt-0.5">
+                    {confirmedHits.length > 0 || missingHits.length > 0 ? (
                       <>
-                        <span
-                          className="text-lg leading-none text-neutral-500"
-                          title="Overridden by your profile marks"
-                        >
-                          →
+                        <span className="flex items-center gap-1 text-2xl leading-none">
+                          {confirmedHits.length > 0 && (
+                            <span
+                              className="text-emerald-400"
+                              title={`Confirmed on your profile: ${confirmedHits.join(', ')}`}
+                            >
+                              ✓
+                            </span>
+                          )}
+                          {missingHits.length > 0 && (
+                            <span
+                              className="text-red-400"
+                              title={`Saved as a skill you lack: ${missingHits.join(', ')}`}
+                            >
+                              ✗
+                            </span>
+                          )}
                         </span>
-                        {confirmedHits.length > 0 && (
-                          <span
-                            className="text-2xl leading-none text-emerald-400"
-                            title={`Confirmed on your profile: ${confirmedHits.join(', ')}`}
-                          >
-                            ✓
-                          </span>
-                        )}
-                        {missingHits.length > 0 && (
-                          <span
-                            className="text-2xl leading-none text-red-400"
-                            title={`Saved as a skill you lack: ${missingHits.join(', ')}`}
-                          >
-                            ✗
-                          </span>
-                        )}
+                        <span
+                          className="text-sm leading-none text-neutral-500"
+                          title="Overrides the resume-derived verdict below"
+                        >
+                          ↑
+                        </span>
+                        <span
+                          className={`text-lg leading-none opacity-40 ${
+                            VERDICT_GLYPH_STYLES[req.verdict] ?? 'text-neutral-400'
+                          }`}
+                          title={`${req.verdict} — resume-vs-requirements verdict`}
+                        >
+                          {VERDICT_GLYPHS[req.verdict] ?? '•'}
+                        </span>
                       </>
+                    ) : (
+                      <span
+                        className={`text-2xl leading-none ${
+                          VERDICT_GLYPH_STYLES[req.verdict] ?? 'text-neutral-400'
+                        }`}
+                        title={`${req.verdict} — resume-vs-requirements verdict`}
+                      >
+                        {VERDICT_GLYPHS[req.verdict] ?? '•'}
+                      </span>
                     )}
                   </div>
                   <div className="min-w-0">
