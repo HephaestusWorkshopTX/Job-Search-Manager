@@ -73,6 +73,11 @@ def create_tracked_org(
             d for d in (normalize_domain(p) for p in domain_aliases.split(",")) if d
         ) or None
     careers_url = _validate_careers_url(payload.careers_url)
+    if payload.is_staffing and payload.is_consulting:
+        raise HTTPException(
+            status_code=422,
+            detail="org cannot be both staffing and consulting",
+        )
     if not name:
         raise HTTPException(status_code=422, detail="name is required")
     if "." not in domain or len(domain) < 4:
@@ -83,6 +88,7 @@ def create_tracked_org(
     org = TrackedOrg(
         name=name, domain=domain, domain_aliases=domain_aliases,
         careers_url=careers_url, is_staffing=payload.is_staffing,
+        is_consulting=payload.is_consulting,
     )
     session.add(org)
     session.commit()
@@ -142,6 +148,11 @@ def update_tracked_org(
                 raise HTTPException(status_code=422, detail="name cannot be empty")
             value = value.strip()
         setattr(org, field, value)
+    if org.is_staffing and org.is_consulting:
+        raise HTTPException(
+            status_code=422,
+            detail="org cannot be both staffing and consulting",
+        )
     session.add(org)
     session.commit()
     session.refresh(org)

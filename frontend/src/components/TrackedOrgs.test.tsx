@@ -21,6 +21,7 @@ const initialOrg = {
   domain_aliases: null,
   careers_url: null,
   is_staffing: false,
+  is_consulting: false,
   created_at: '2026-12-12T00:00:00Z',
 }
 
@@ -62,6 +63,7 @@ describe('TrackedOrgs inline editing', () => {
         domain_aliases: 'exampletech.com',
         careers_url: null,
         is_staffing: false,
+        is_consulting: false,
       })
     })
     expect(onChanged).toHaveBeenCalled()

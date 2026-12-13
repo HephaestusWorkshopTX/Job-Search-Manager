@@ -39,6 +39,9 @@ export interface MatchAnalysis {
   resume_items?: ResumeItem[]
   summary?: string
   description_source?: string
+  /** Hash of the cleaned resume text this report consumed — compared
+   *  against the profile fingerprint to flag pre-upload reports. */
+  resume_fingerprint?: string | null
 }
 
 export interface Application {
@@ -107,6 +110,7 @@ export interface TrackedOrg {
   domain_aliases: string | null
   careers_url: string | null
   is_staffing: boolean
+  is_consulting: boolean
   created_at: string
 }
 
@@ -129,6 +133,8 @@ export interface UserProfile {
   work_authorization: string | null
   resume_filename: string | null
   resume_uploaded_at: string | null
+  /** Hash of the cleaned resume text analyses consume. */
+  resume_fingerprint: string | null
   updated_at: string
 }
 
@@ -194,6 +200,8 @@ export interface TailoredResume {
     gap_count?: number
   }
   applied_changes?: ResumeChange[]
+  /** Hash of the resume the tailoring ran against — staleness signal. */
+  resume_fingerprint?: string | null
 }
 
 export interface JobListing {

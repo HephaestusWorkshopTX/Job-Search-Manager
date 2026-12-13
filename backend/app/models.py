@@ -215,6 +215,10 @@ class TrackedOrg(SQLModel, table=True):
     # Staffing agencies get threads auto-linked to a kind=staffing
     # Application (the Staffing tab pipeline) rather than a job app.
     is_staffing: bool = Field(default=False)
+    # Consulting firms post defined reqs like employers, so mail routes
+    # per-role — the flag is classification/display only, mutually
+    # exclusive with is_staffing.
+    is_consulting: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -249,6 +253,14 @@ class UserProfile(SQLModel, table=True):
         default=None, sa_column=Column(JSON)
     )
     updated_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def resume_fingerprint(self) -> Optional[str]:
+        """Hash of the cleaned resume text analyses consume — exposed on
+        ProfileRead so the UI can flag reports from an older resume."""
+        from app.services.resume import resume_fingerprint
+
+        return resume_fingerprint(self.resume_text) or None
 
 
 # --- API schemas (no table) ---
@@ -334,6 +346,7 @@ class TrackedOrgCreate(SQLModel):
     domain_aliases: Optional[str] = None
     careers_url: Optional[str] = None
     is_staffing: bool = False
+    is_consulting: bool = False
 
 
 class TrackedOrgUpdate(SQLModel):
@@ -342,6 +355,7 @@ class TrackedOrgUpdate(SQLModel):
     domain_aliases: Optional[str] = None
     careers_url: Optional[str] = None
     is_staffing: Optional[bool] = None
+    is_consulting: Optional[bool] = None
 
 
 class ResumeApplyIn(SQLModel):
@@ -396,6 +410,7 @@ class ProfileRead(SQLModel):
     work_authorization: Optional[str]
     resume_filename: Optional[str]
     resume_uploaded_at: Optional[datetime]
+    resume_fingerprint: Optional[str]
     updated_at: datetime
 
 
@@ -447,4 +462,5 @@ class TrackedOrgRead(SQLModel):
     domain_aliases: Optional[str] = None
     careers_url: Optional[str] = None
     is_staffing: bool = False
+    is_consulting: bool = False
     created_at: datetime

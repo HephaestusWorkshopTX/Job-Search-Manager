@@ -44,3 +44,31 @@ class TestUpdateTrackedOrg:
                 session=session,
             )
         assert exc.value.status_code == 409
+
+    def test_marks_org_consulting(self, session: Session) -> None:
+        org = TrackedOrg(name="ExampleCo", domain="examplecoassociates.com")
+        session.add(org)
+        session.commit()
+
+        updated = update_tracked_org(
+            org.id,
+            TrackedOrgUpdate(is_staffing=False, is_consulting=True),
+            session=session,
+        )
+        assert updated.is_consulting is True
+        assert updated.is_staffing is False
+
+    def test_rejects_staffing_and_consulting_together(self, session: Session) -> None:
+        org = TrackedOrg(
+            name="ExampleCo", domain="examplecoassociates.com", is_staffing=True
+        )
+        session.add(org)
+        session.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            update_tracked_org(
+                org.id,
+                TrackedOrgUpdate(is_consulting=True),
+                session=session,
+            )
+        assert exc.value.status_code == 422

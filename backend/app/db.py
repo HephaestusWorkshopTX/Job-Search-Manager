@@ -48,6 +48,7 @@ def _migrate_sqlite(engine) -> None:
             "careers_url": "TEXT",
             "domain_aliases": "TEXT",
             "is_staffing": "BOOLEAN NOT NULL DEFAULT 0",
+            "is_consulting": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "joblisting": {
             "tracked_org_id": "INTEGER REFERENCES trackedorg(id)",

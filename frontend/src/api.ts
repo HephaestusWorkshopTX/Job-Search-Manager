@@ -113,6 +113,7 @@ export const api = {
     domain_aliases?: string | null
     careers_url?: string | null
     is_staffing?: boolean
+    is_consulting?: boolean
   }) =>
     request<TrackedOrg>('/tracked-orgs', { method: 'POST', body: JSON.stringify(input) }),
   updateTrackedOrg: (id: number, patch: {
@@ -121,6 +122,7 @@ export const api = {
     domain_aliases?: string | null
     careers_url?: string | null
     is_staffing?: boolean
+    is_consulting?: boolean
   }) =>
     request<TrackedOrg>(`/tracked-orgs/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteTrackedOrg: (id: number) =>

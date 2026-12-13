@@ -12,6 +12,7 @@ interface OrgPatch {
   domain_aliases: string | null
   careers_url: string | null
   is_staffing: boolean
+  is_consulting: boolean
 }
 
 function OrgEditRow({
@@ -28,6 +29,7 @@ function OrgEditRow({
   const [aliases, setAliases] = useState(org.domain_aliases ?? '')
   const [careersUrl, setCareersUrl] = useState(org.careers_url ?? '')
   const [isStaffing, setIsStaffing] = useState(org.is_staffing)
+  const [isConsulting, setIsConsulting] = useState(org.is_consulting)
   const [saving, setSaving] = useState(false)
 
   const submit = async () => {
@@ -40,6 +42,7 @@ function OrgEditRow({
         domain_aliases: aliases.trim() || null,
         careers_url: careersUrl.trim() || null,
         is_staffing: isStaffing,
+        is_consulting: isConsulting,
       })
     } finally {
       setSaving(false)
@@ -80,10 +83,25 @@ function OrgEditRow({
         <input
           type="checkbox"
           checked={isStaffing}
-          onChange={(e) => setIsStaffing(e.target.checked)}
+          onChange={(e) => {
+            setIsStaffing(e.target.checked)
+            if (e.target.checked) setIsConsulting(false)
+          }}
           className="accent-violet-500"
         />
         staffing agency
+      </label>
+      <label className="flex items-center gap-1.5 text-xs text-neutral-400">
+        <input
+          type="checkbox"
+          checked={isConsulting}
+          onChange={(e) => {
+            setIsConsulting(e.target.checked)
+            if (e.target.checked) setIsStaffing(false)
+          }}
+          className="accent-amber-500"
+        />
+        consulting firm
       </label>
       <div className="ml-auto flex items-center gap-1">
         <button
@@ -125,6 +143,11 @@ function OrgRow({
       {org.is_staffing && (
         <span className="rounded-full bg-violet-950 px-2 py-0.5 text-xs text-violet-300">
           staffing
+        </span>
+      )}
+      {org.is_consulting && (
+        <span className="rounded-full bg-amber-950 px-2 py-0.5 text-xs text-amber-300">
+          consulting
         </span>
       )}
       {org.careers_url && (
@@ -181,6 +204,7 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
   const [careersUrl, setCareersUrl] = useState('')
   const [aliases, setAliases] = useState('')
   const [isStaffing, setIsStaffing] = useState(false)
+  const [isConsulting, setIsConsulting] = useState(false)
   const [pending, setPending] = useState(false)
   const [discoveringId, setDiscoveringId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -206,6 +230,7 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
         careers_url: careersUrl.trim() || null,
         domain_aliases: aliases.trim() || null,
         is_staffing: isStaffing,
+        is_consulting: isConsulting,
       })
       if (isStaffing) {
         await api.createApplication({
@@ -220,6 +245,7 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
       setDomain('')
       setCareersUrl('')
       setAliases('')
+      setIsConsulting(false)
       setNotice(`Tracking ${org.name} (${org.domain})`)
       await Promise.all([load(), onChanged()])
     } catch (err) {
@@ -310,7 +336,11 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
             <div className="flex flex-col gap-3">
               {([
                 { label: 'Staffing agencies', items: orgs.filter((o) => o.is_staffing) },
-                { label: 'Employers', items: orgs.filter((o) => !o.is_staffing) },
+                { label: 'Consulting firms', items: orgs.filter((o) => o.is_consulting) },
+                {
+                  label: 'Employers',
+                  items: orgs.filter((o) => !o.is_staffing && !o.is_consulting),
+                },
               ]).map(
                 ({ label, items }) =>
                   items.length > 0 && (
@@ -378,10 +408,25 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
               <input
                 type="checkbox"
                 checked={isStaffing}
-                onChange={(e) => setIsStaffing(e.target.checked)}
+                onChange={(e) => {
+                  setIsStaffing(e.target.checked)
+                  if (e.target.checked) setIsConsulting(false)
+                }}
                 className="accent-violet-500"
               />
               staffing agency
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-neutral-400">
+              <input
+                type="checkbox"
+                checked={isConsulting}
+                onChange={(e) => {
+                  setIsConsulting(e.target.checked)
+                  if (e.target.checked) setIsStaffing(false)
+                }}
+                className="accent-amber-500"
+              />
+              consulting firm
             </label>
             <button
               onClick={() => void add()}
