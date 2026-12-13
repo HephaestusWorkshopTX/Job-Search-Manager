@@ -210,7 +210,9 @@ export function JobsView() {
 
       {notice && <p className="text-sm text-emerald-400">{notice}</p>}
       {error && <p className="text-sm text-red-400">{error}</p>}
-      {loading && <p className="text-neutral-400">Loading listings…</p>}
+      {loading && listings.length === 0 && (
+        <p className="text-neutral-400">Loading listings…</p>
+      )}
       {!loading && !error && listings.length === 0 && (
         <div className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-neutral-400">
           <p>No {status === 'all' ? '' : `${status} `}listings{status === 'new' ? ' — check back after the next poll' : ''}.</p>
@@ -220,7 +222,12 @@ export function JobsView() {
         </div>
       )}
 
-      <ul className="flex flex-col gap-2">
+      <ul
+        className={`flex flex-col gap-2 transition-opacity ${
+          loading ? 'opacity-50' : ''
+        }`}
+        aria-busy={loading}
+      >
         {listings.map((listing) => (
           <ListingRow
             key={listing.id}
