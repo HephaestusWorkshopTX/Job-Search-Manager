@@ -108,6 +108,14 @@ class ClinchTalentAdapter:
     @staticmethod
     def _get_html(client: httpx.Client, url: str) -> str:
         response = client.get(url, headers=_HTML_ACCEPT)
+        # AWS WAF serves a JS challenge (202 + x-amzn-waf-action) under
+        # load — fail loudly rather than parsing the challenge page.
+        if (
+            getattr(response, "status_code", None) == 202
+            or getattr(response, "headers", {}).get("x-amzn-waf-action")
+            == "challenge"
+        ):
+            raise RuntimeError("career site presented a bot challenge (AWS WAF)")
         response.raise_for_status()
         return response.text
 

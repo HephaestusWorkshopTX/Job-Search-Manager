@@ -271,10 +271,9 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
     except Exception as exc:  # network/parse failures shouldn't kill the poll
         stats.error = f"{adapter.name}: {exc}"
         log.warning("job-source poll failed for %s: %s", org.name, exc)
-        return stats
-    finally:
         if owns:
             client.close()
+        return stats
     stats.fetched = len(postings)
     budget = [MAX_DESCRIBE_PER_ORG]
     profile = session.exec(select(UserProfile)).first()
@@ -335,6 +334,8 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
             stats.new += 1
         else:
             stats.updated += 1
+    if owns:
+        client.close()
     return stats
 
 
