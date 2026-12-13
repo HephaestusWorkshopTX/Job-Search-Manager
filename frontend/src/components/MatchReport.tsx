@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MatchRequirement } from '../types'
 import { api } from '../api'
+import { matchingSkills } from '../skillMatch'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import type { Application, MatchAnalysis, MatchVerdict, ResumeItem } from '../types'
 
@@ -24,9 +25,12 @@ const ITEM_STYLES: Record<ResumeItem['verdict'], string> = {
   unused: 'bg-neutral-900 text-neutral-500',
 }
 
-function Chip({ label, className }: { label: string; className: string }) {
+function Chip({ label, className, title }: { label: string; className: string; title?: string }) {
   return (
-    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${className}`}>
+    <span
+      title={title}
+      className={`rounded-full px-2 py-0.5 text-xs font-medium ${className}`}
+    >
       {label}
     </span>
   )
@@ -394,7 +398,14 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
             </div>
           )}
           <ul className="flex flex-col gap-2">
-            {(active?.[1] ?? []).map((req, i) => (
+            {(active?.[1] ?? []).map((req, i) => {
+              // Profile-state badges: fuzzy match so a saved phrase like
+              // "AWS" flags "cloud services (GCP/AWS)". Shown for every
+              // verdict — a confirmed skill under a "missing" verdict means
+              // the stored analysis predates the confirmation.
+              const confirmedHits = matchingSkills(req.text, confirmedSkills ?? [])
+              const missingHits = matchingSkills(req.text, missingSkills ?? [])
+              return (
               <li
                 key={i}
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
@@ -404,6 +415,20 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                     label={req.verdict}
                     className={VERDICT_STYLES[req.verdict] ?? VERDICT_STYLES.missing}
                   />
+                  {confirmedHits.length > 0 && (
+                    <Chip
+                      label="✓ have"
+                      className="bg-sky-950 text-sky-300"
+                      title={`Confirmed on your profile: ${confirmedHits.join(', ')}`}
+                    />
+                  )}
+                  {missingHits.length > 0 && (
+                    <Chip
+                      label="known gap"
+                      className="bg-amber-950 text-amber-300"
+                      title={`Saved as a skill you lack: ${missingHits.join(', ')}`}
+                    />
+                  )}
                   <div className="min-w-0">
                     <p className="text-sm">{req.text}</p>
                     <p className="text-xs text-neutral-500">{req.category}</p>
@@ -446,7 +471,8 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                   </div>
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
         </section>
         <section>
