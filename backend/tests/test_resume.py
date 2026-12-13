@@ -78,6 +78,76 @@ class TestResumeEndpoints:
     def test_get_resume_404_without_profile(self, client: TestClient) -> None:
         assert client.get("/api/profile/resume").status_code == 404
 
+    def _upload(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path, text: str
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.gmail.tokens.account_email", lambda: "me@test.com"
+        )
+        monkeypatch.setattr("app.api.profile._RESUME_DIR", tmp_path / "resumes")
+        resp = client.post(
+            "/api/profile/resume",
+            files={"file": ("resume.txt", text.encode(), "text/plain")},
+        )
+        assert resp.status_code == 200
+
+    def test_changed_resume_invalidates_listing_scores(
+        self,
+        client: TestClient,
+        session,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ) -> None:
+        from app.models import JobListing, ListingStatus
+        from app.services.jobsources.scoring import SCORE_VERSION
+
+        listing = JobListing(
+            source="greenhouse",
+            external_id="e1",
+            title="SWE",
+            company="Acme",
+            url="https://x/jobs/1",
+            status=ListingStatus.NEW,
+            match_score=88.0,
+            score_version=SCORE_VERSION,
+        )
+        session.add(listing)
+        session.commit()
+
+        self._upload(client, monkeypatch, tmp_path, "Jane Doe\nEngineer v2")
+
+        session.expire_all()
+        assert session.get(JobListing, listing.id).score_version is None
+
+    def test_identical_resume_keeps_listing_scores(
+        self,
+        client: TestClient,
+        session,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ) -> None:
+        from app.models import JobListing, ListingStatus
+        from app.services.jobsources.scoring import SCORE_VERSION
+
+        self._upload(client, monkeypatch, tmp_path, "Jane Doe\nEngineer")
+        listing = JobListing(
+            source="greenhouse",
+            external_id="e1",
+            title="SWE",
+            company="Acme",
+            url="https://x/jobs/1",
+            status=ListingStatus.NEW,
+            match_score=88.0,
+            score_version=SCORE_VERSION,
+        )
+        session.add(listing)
+        session.commit()
+
+        self._upload(client, monkeypatch, tmp_path, "Jane Doe\nEngineer")
+
+        session.expire_all()
+        assert session.get(JobListing, listing.id).score_version == SCORE_VERSION
+
 
 class TestCleanResumeText:
     def test_strips_contact_and_closers(self) -> None:

@@ -103,6 +103,7 @@ async def upload_resume(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     profile = _profile_for_write(session)
+    old_resume_text = profile.resume_text
     _RESUME_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = _SAFE_NAME_RE.sub("_", filename)[:120] or "resume"
     (_RESUME_DIR / safe_name).write_bytes(data)
@@ -112,6 +113,16 @@ async def upload_resume(
     profile.resume_uploaded_at = utcnow()
     profile.updated_at = utcnow()
     session.add(profile)
+
+    # A changed resume invalidates cached match scores — mark scored
+    # listings stale (score_version=None) so the next Rescore recomputes
+    # against the new text instead of skipping them as current-version.
+    if text != old_resume_text:
+        for listing in session.exec(select(JobListing)).all():
+            if listing.score_version is not None:
+                listing.score_version = None
+                session.add(listing)
+
     session.commit()
     session.refresh(profile)
     return profile
