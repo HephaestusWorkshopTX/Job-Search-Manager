@@ -53,6 +53,9 @@ _ATS_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"https?://[^\s\"'<>`]*taleo\.net[^\s\"'<>`]*", re.I), "taleo"),
     (re.compile(r"https?://[^\s\"'<>`]*peopleadmin\.com[^\s\"'<>`]*", re.I), "peopleadmin"),
     (re.compile(r"https?://jobs\.[a-z0-9.-]+", re.I), "jobs-subdomain"),
+    # ClinchTalent boards live on the org's own domain; `/jobs/search`
+    # paths are the only URL-level signature (bare or search-page slugs).
+    (re.compile(r"/jobs/search(?:/|$)", re.I), "clinchtalent"),
 )
 
 _UNSUPPORTED = {"ukg-ultipro", "icims", "successfactors", "eightfold", "phenom", "taleo", "peopleadmin"}

@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 from app.services.jobsources.adp import ADAPTER as ADP
 from app.services.jobsources.ashby import ADAPTER as ASHBY
 from app.services.jobsources.base import CareerAdapter
+from app.services.jobsources.clinchtalent import ADAPTER as CLINCHTALENT
 from app.services.jobsources.greenhouse import ADAPTER as GREENHOUSE
 from app.services.jobsources.lever import ADAPTER as LEVER
 from app.services.jobsources.rippling import ADAPTER as RIPPLING
@@ -19,6 +20,9 @@ ADAPTERS: list[CareerAdapter] = [
     ASHBY,
     SMARTRECRUITERS,
     RIPPLING,
+    # Last: match() is a path heuristic (/jobs/search/) — must not shadow
+    # the host-matched adapters above.
+    CLINCHTALENT,
 ]
 
 

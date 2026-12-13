@@ -7,6 +7,7 @@ from app.models import JobListing, TrackedOrg
 from app.services.jobsources import poller
 from app.services.jobsources.adp import ADAPTER as ADP
 from app.services.jobsources.ashby import ADAPTER as ASHBY
+from app.services.jobsources.clinchtalent import ADAPTER as CLINCHTALENT
 from app.services.jobsources.greenhouse import ADAPTER as GREENHOUSE
 from app.services.jobsources.lever import ADAPTER as LEVER
 from app.services.jobsources.registry import detect_adapter
@@ -53,6 +54,22 @@ class TestDetectAdapter:
             detect_adapter("https://myjobs.adp.com/ecsfederal/cx/job-listing") is ADP
         )
         assert detect_adapter("https://ats.rippling.com/acme") is RIPPLING
+        assert (
+            detect_adapter(
+                "https://careers.untsystem.edu/jobs/search/search-page-unt-staff"
+            )
+            is CLINCHTALENT
+        )
+        # Bare /jobs/search filter URLs (adjunct board) also match.
+        assert (
+            detect_adapter("https://careers.untsystem.edu/jobs/search?page=1")
+            is CLINCHTALENT
+        )
+        # Host-matched adapters still win over the Clinch path heuristic.
+        assert (
+            detect_adapter("https://boards.greenhouse.io/acme/jobs/search/x")
+            is GREENHOUSE
+        )
 
     def test_unknown_and_non_http(self) -> None:
         assert detect_adapter("https://acme.com/careers") is None
@@ -493,6 +510,108 @@ class TestPoller:
         assert stats.new == 1
         row = session.exec(select(JobListing)).one()
         assert row.description is None
+
+
+class _HtmlResponse:
+    def __init__(self, text: str):
+        self.text = text
+
+    def raise_for_status(self):
+        return None
+
+
+class HtmlClient:
+    """Routes keyed by URL returning HTML text (job-source pages)."""
+
+    def __init__(self, routes: dict[str, str]):
+        self.routes = routes
+        self.calls: list[str] = []
+
+    def get(self, url, **kwargs):
+        self.calls.append(url)
+        return _HtmlResponse(self.routes[url])
+
+
+_CLINCH_PAGE_1 = """
+<html><head><script src="https://files.clinchtalent.com/x/y.js"></script></head>
+<body>
+<article class="col-12 job-search-results-card-col">
+  <div class="card job-search-results-card"><div class="card-body job-search-results-card-body">
+    <h3 class="card-title job-search-results-card-title">
+      <a id="link_job_title_1_0_0" href="https://careers.untsystem.edu/jobs/swe-denton-texas-united-states-abc">Software Engineer</a>
+    </h3>
+    <div class="job-component-details x">
+      <div class="job-component-list job-component-list-location"><ul>
+        <li class="job-component-icon-and-text job-component-location">
+          <i class="fas fa-location-arrow"></i>
+          <span id="location_icon_text_x">Denton, Texas, United States</span></li>
+      </ul></div>
+    </div>
+    <p class="card-text job-search-results-summary" id="summary_1_0_0">Build things.</p>
+  </div></div>
+</article>
+<a class="page-link" rel="next" href="/jobs/search/search-page-unt-staff?page=2">&#8250;</a>
+</body></html>
+"""
+
+_CLINCH_PAGE_2 = """
+<html><head><script src="https://files.clinchtalent.com/x/y.js"></script></head>
+<body>
+<article class="col-12 job-search-results-card-col">
+  <div class="card job-search-results-card"><div class="card-body job-search-results-card-body">
+    <h3 class="card-title job-search-results-card-title">
+      <a id="link_job_title_1_0_1" href="https://careers.untsystem.edu/jobs/data-analyst-denton-texas-united-states-def">Data Analyst</a>
+    </h3>
+    <div class="job-component-details x">
+      <div class="job-component-list job-component-list-location"><ul>
+        <li class="job-component-icon-and-text job-component-location">
+          <i class="fas fa-location-arrow"></i>
+          <span id="location_icon_text_y">Frisco, Texas, United States</span></li>
+      </ul></div>
+    </div>
+    <p class="card-text job-search-results-summary" id="summary_1_0_1">Analyze data.</p>
+  </div></div>
+</article>
+</body></html>
+"""
+
+_CLINCH_BASE = "https://careers.untsystem.edu/jobs/search/search-page-unt-staff"
+_CLINCH_PAGE_2_URL = _CLINCH_BASE + "?page=2"
+
+
+class TestClinchTalentAdapter:
+    def test_fetch_paginates_and_normalizes(self) -> None:
+        client = HtmlClient({_CLINCH_BASE: _CLINCH_PAGE_1, _CLINCH_PAGE_2_URL: _CLINCH_PAGE_2})
+        postings = CLINCHTALENT.fetch(_CLINCH_BASE, client=client)
+        assert [p.title for p in postings] == ["Software Engineer", "Data Analyst"]
+        assert postings[0].url.endswith("swe-denton-texas-united-states-abc")
+        assert postings[0].location == "Denton, Texas, United States"
+        assert postings[0].description == "Build things."
+        assert postings[0].external_id == postings[0].url
+        assert client.calls == [_CLINCH_BASE, _CLINCH_PAGE_2_URL]
+
+    def test_fetch_rejects_non_clinch_page(self) -> None:
+        client = HtmlClient({"https://acme.com/jobs/search/x": "<html><body>hi</body></html>"})
+        with pytest.raises(ValueError, match="not a ClinchTalent"):
+            CLINCHTALENT.fetch("https://acme.com/jobs/search/x", client=client)
+
+    def test_describe_reads_json_ld(self) -> None:
+        page = """
+        <html><head><script type="application/ld+json">
+        {"@context":"https://schema.org/","@type":"JobPosting","title":"SWE",
+         "description":"<p>Build <b>things</b>.</p>",
+         "datePosted":"2026-11-23T22:52:51Z"}
+        </script></head><body></body></html>
+        """
+        client = HtmlClient({"https://x/jobs/swe": page})
+        from app.services.jobsources.base import JobPosting
+
+        text = CLINCHTALENT.describe(
+            _CLINCH_BASE,
+            JobPosting(external_id="x", title="T", url="https://x/jobs/swe"),
+            client=client,
+        )
+        assert text == "Build things."
 
 
 class TestDescribeAdapters:
