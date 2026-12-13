@@ -19,7 +19,7 @@ import re
 from collections import Counter
 
 from app.services.jobsources.jobtext import core_text
-from app.services.jobsources.requirements import fit_flags
+from app.services.jobsources.requirements import fit_flags, requirements_text
 from app.services.jobsources.role import RoleFilter
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{3,}")
@@ -76,7 +76,10 @@ def significant_terms(text: str | None) -> set[str]:
 # and domain mismatch apply a bounded per-flag penalty (nothing is
 # filtered out), satisfied flexibility earns a small bonus, and all
 # signals are recorded in match_breakdown.fit_flags.
-SCORE_VERSION = 6
+# v7: tier-weighted keyword coverage — terms inside qualifications
+# windows count at full IDF weight, terms elsewhere in the posting
+# (responsibilities, perks, boilerplate) are discounted.
+SCORE_VERSION = 7
 
 
 def corpus_df(descriptions: list[str | None]) -> dict[str, int]:
@@ -93,30 +96,44 @@ def _weight(term: str, df: dict[str, int], n_docs: int) -> float:
     return math.log((n_docs + 1) / (freq + 1)) + 1.0
 
 
+# Terms outside qualifications windows still count toward keyword
+# coverage but at a discount — responsibilities and perks mention real
+# vocabulary without signalling a requirement.
+_NON_REQ_WEIGHT = 0.4
+
+
 def match_score(
     job_text: str | None,
     resume_text: str | None,
     df: dict[str, int] | None = None,
     n_docs: int = 0,
+    required_text: str | None = None,
 ) -> float | None:
     """0-100 weighted keyword coverage of the job description by the resume.
 
     Without corpus stats (df=None) every term weighs equally — still
     useful, just compressed. Pass df/n_docs from corpus_df() for the
-    spread-out IDF-weighted score.
+    spread-out IDF-weighted score. When required_text (the qualifications
+    windows) is provided, terms found there weigh full value and terms
+    elsewhere are discounted by _NON_REQ_WEIGHT.
     """
-    job_terms = significant_terms(core_text(job_text))
+    core = core_text(job_text)
+    job_terms = significant_terms(core)
     resume_terms = significant_terms(resume_text)
     if not job_terms or not resume_terms:
         return None
-    if df:
-        total = sum(_weight(t, df, n_docs) for t in job_terms)
-        covered = sum(
-            _weight(t, df, n_docs) for t in job_terms & resume_terms
-        )
-    else:
-        total = len(job_terms)
-        covered = len(job_terms & resume_terms)
+    required_terms = (
+        significant_terms(core_text(required_text)) if required_text else set()
+    )
+
+    def weight(term: str) -> float:
+        base = _weight(term, df, n_docs) if df else 1.0
+        if required_terms and term not in required_terms:
+            base *= _NON_REQ_WEIGHT
+        return base
+
+    total = sum(weight(t) for t in job_terms)
+    covered = sum(weight(t) for t in job_terms & resume_terms)
     if total <= 0:
         return None
     return round(100 * covered / total, 1)
@@ -223,9 +240,14 @@ def blended_score(
     nothing. The breakdown stores normalized components (what fed the
     blend), the raw values, the final score, and weights used.
     """
+    core = core_text(job_text) or job_text or ""
+    req_text = requirements_text(core)
     raw = {
         "semantic": semantic,
-        "keywords": match_score(job_text, resume_text, df, n_docs),
+        "keywords": match_score(
+            core, resume_text, df, n_docs,
+            required_text=req_text or None,
+        ),
         "domain": domain_coverage(job_text, role_kw),
     }
     present = {k: v for k, v in raw.items() if v is not None}
@@ -244,7 +266,6 @@ def blended_score(
     # Fit-flag adjustment: visible stretch signals apply bounded
     # penalties, satisfied flexibility earns a bonus — nothing is
     # filtered, and every signal is recorded for the UI to explain.
-    core = core_text(job_text) or job_text
     fit = fit_flags(core, resume_text, missing_skills)
     flags = list(fit["flags"])
     if (

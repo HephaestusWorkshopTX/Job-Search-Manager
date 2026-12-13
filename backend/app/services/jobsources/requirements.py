@@ -166,6 +166,16 @@ def _requirements_windows(text: str) -> list[str]:
     return windows
 
 
+def requirements_text(text: str) -> str:
+    """Concatenated qualifications-window text for tier-aware scoring.
+
+    Empty string when no recognizable qualifications section exists —
+    callers should treat that as "no tier information", not "no
+    requirements".
+    """
+    return "\n".join(_requirements_windows(text or ""))
+
+
 def _scan_requirements_window(text: str) -> tuple[list[int], list[int]]:
     """Collect (hard, alt) degree levels across all qualifications windows."""
     hard: list[int] = []

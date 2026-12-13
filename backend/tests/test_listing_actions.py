@@ -30,6 +30,27 @@ class TestScoring:
         assert match_score("job", None) is None
         assert match_score("", "") is None
 
+    def test_required_section_terms_weigh_more(self) -> None:
+        """v7: keywords inside qualifications windows count full weight;
+        preferred/perks mentions are discounted — covering a required
+        term must beat covering a preferred-only term."""
+        from app.services.jobsources.jobtext import core_text
+        from app.services.jobsources.requirements import requirements_text
+
+        job = (
+            "Basic Qualifications\n- python experience required\n\n"
+            "Preferred Qualifications\n- kubernetes a plus\n\n"
+            "Benefits: health insurance, gym membership, ping pong"
+        )
+        req_text = requirements_text(core_text(job)) or None
+
+        covers_required = match_score(job, "python developer", required_text=req_text)
+        covers_preferred = match_score(
+            job, "kubernetes administrator", required_text=req_text
+        )
+        assert covers_required is not None and covers_preferred is not None
+        assert covers_required > covers_preferred
+
     def test_stopwords_excluded(self) -> None:
         terms = significant_terms("The team will work on this role")
         assert "the" not in terms and "team" not in terms and "role" not in terms
