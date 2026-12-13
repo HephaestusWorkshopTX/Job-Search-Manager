@@ -39,7 +39,12 @@ def _role_at(index: int, first_heading: int, para) -> str:
 
 def _para_signature(para) -> tuple | None:
     """Effective run-level format of a paragraph's first formatted run:
-    (size_pt, font_name, color_hex, bold). None = fully inherited."""
+    (size_pt, font_name, color_hex). None = fully inherited.
+
+    Bold is deliberately excluded: partial bold is structural emphasis
+    (bold labels, job titles), fully-bold paragraphs are already
+    filtered out of the body set, and neither fix type can reconcile a
+    bold-only difference — including it produced unfixable findings."""
     for run in para.runs:
         if not run.text.strip():
             continue
@@ -50,9 +55,8 @@ def _para_signature(para) -> tuple | None:
             color = font.color.rgb
         except Exception:  # theme colors etc. — treat as unset
             color = None
-        bold = run.bold
-        if size or name or color or bold is not None:
-            return (size, name, str(color) if color else None, bold)
+        if size or name or color:
+            return (size, name, str(color) if color else None)
     return None
 
 
@@ -174,15 +178,12 @@ def analyze_docx(path: Path) -> list[dict]:
         ]
         if not outliers:
             return findings
-        size, name, color, _bold = dominant_sig or (None, None, None, None)
+        size, name, color = dominant_sig or (None, None, None)
         if dominant_sig is None or (
             size is None and name is None and color is None
         ):
             # Dominant body text is effectively default — the outliers
             # carry explicit overrides, so the fix is to strip them.
-            # (An all-None signature still arrives as a tuple when runs
-            # carry e.g. explicit non-bold; set_run_format with null
-            # fields would be a no-op that never converges.)
             findings.append({
                 "id": "body-format",
                 "role": "body",
