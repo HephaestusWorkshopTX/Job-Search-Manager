@@ -299,6 +299,15 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
         </p>
       )}
       <div className="flex gap-3 text-xs">
+        {analysis.fit_score != null && (
+          <span
+            className="self-center rounded-full bg-sky-950 px-2.5 py-1 text-sm font-bold text-sky-300"
+            title="Report score — the LLM's holistic fit judgment for this role (0-100)"
+          >
+            {analysis.fit_score}
+            <span className="ml-1 text-xs font-normal text-sky-400/70">report score</span>
+          </span>
+        )}
         <Chip label={`${counts.matched ?? 0} matched`} className={VERDICT_STYLES.matched} />
         <Chip label={`${counts.partial ?? 0} partial`} className={VERDICT_STYLES.partial} />
         <Chip label={`${counts.missing ?? 0} missing`} className={VERDICT_STYLES.missing} />

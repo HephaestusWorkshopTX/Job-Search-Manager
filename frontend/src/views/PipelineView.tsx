@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, type ApplicationInput } from '../api'
 import type { Application, ApplicationKind, ApplicationStage, JobListing } from '../types'
 import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER, SourceBadge } from '../components/badges'
-import { CARD_CLASS, LocationMeta, ScoreStat, timeAgo } from '../components/jobcard'
+import { CARD_CLASS, LocationMeta, ReportScoreStat, ScoreStat, timeAgo } from '../components/jobcard'
 import { MatchReport } from '../components/MatchReport'
 import { ListingDetail } from '../components/ListingDetail'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
@@ -271,6 +271,10 @@ export function PipelineView({
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5">
                       {app.match_score != null && <ScoreStat score={app.match_score} />}
+                      {matchStatus === 'done' &&
+                        app.match_analysis?.fit_score != null && (
+                          <ReportScoreStat score={app.match_analysis.fit_score} />
+                        )}
                       <LocationMeta location={app.location} />
                       {matchStatus === 'done' && (
                         <span

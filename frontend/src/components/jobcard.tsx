@@ -90,6 +90,20 @@ export function ScoreStat({ score }: { score: number }) {
   )
 }
 
+/** LLM report score — the match report's holistic fit judgment, shown
+ *  next to the deterministic match score so both are visible. */
+export function ReportScoreStat({ score }: { score: number }) {
+  return (
+    <span
+      className={`text-lg font-bold leading-none ${scoreStyle(score)}`}
+      title="Report score — the match report's holistic fit judgment (LLM verdicts on requirements vs your resume)"
+    >
+      {score}
+      <span className="ml-1 text-xs font-normal text-neutral-500">report</span>
+    </span>
+  )
+}
+
 /** Salary readout — shown only when a range was parsed. */
 export function SalaryStat({ listing }: { listing: JobListing }) {
   const salary = formatSalary(listing)

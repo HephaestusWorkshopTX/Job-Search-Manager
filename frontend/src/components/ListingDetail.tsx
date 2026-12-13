@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
+import { ReportScoreStat } from './jobcard'
 
 const POLL_MS = 4_000
 const MAX_POLLS = 90 // ~6 min ceiling for slow local models
@@ -531,10 +532,14 @@ function ScoreSection({ listing }: { listing: JobListing }) {
         </span>
         <span
           className="text-sm text-neutral-500"
-          title="Fast blended estimate — semantic + keywords + role domain, adjusted by fit flags. Run the match report below for the deeper LLM analysis."
+          title="Fast blended estimate — semantic + keywords + role domain, adjusted by fit flags. The report score is the match report's holistic judgment."
         >
           match score
         </span>
+        {listing.match_analysis?.status === 'done' &&
+          listing.match_analysis.fit_score != null && (
+            <ReportScoreStat score={listing.match_analysis.fit_score} />
+          )}
       </div>
       {breakdown && (
         <div className="mt-3 flex flex-col gap-2">

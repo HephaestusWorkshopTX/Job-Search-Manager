@@ -33,6 +33,15 @@ certifications — skip contact info and section headers) and mark each:
 Do not hallucinate resume content. If the resume is thin, say so in
 `summary` honestly.
 
+Also give an overall `fit_score`: an integer 0-100 reflecting your
+holistic judgment of how well this candidate fits THIS role. Weight
+must-have requirements most heavily — a matched must-have is worth far
+more than a matched nice-to-have, and a missing must-have should pull
+the score down hard. Calibration: ~90+ exceptional/lock, ~70-85 solid
+match worth applying to, ~50-65 stretch with real gaps, <50 poor fit.
+Do not simply average the verdicts — judge the whole picture including
+seniority, domain, and what the summary says.
+
 Return ONLY a JSON object (no markdown):
 
 {
@@ -42,5 +51,6 @@ Return ONLY a JSON object (no markdown):
   "resume_items": [
     {"text": "short label for the item, <=15 words", "verdict": "used|partial|unused"}
   ],
+  "fit_score": 74,
   "summary": "2-3 sentence honest assessment of fit"
 }

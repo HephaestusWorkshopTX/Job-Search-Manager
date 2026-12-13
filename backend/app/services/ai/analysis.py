@@ -190,8 +190,17 @@ def _llm_analysis(
     return {
         "requirements": requirements,
         "resume_items": matched.get("resume_items") or [],
+        "fit_score": _fit_score(matched.get("fit_score")),
         "summary": matched.get("summary", ""),
     }
+
+
+def _fit_score(value: Any) -> int | None:
+    """Clamp the LLM's holistic fit score to 0-100; None when absent/bad."""
+    try:
+        return max(0, min(100, int(float(value))))
+    except (TypeError, ValueError):
+        return None
 
 
 def _execute_analysis(
