@@ -15,6 +15,8 @@
 | Materials API | `api/materials.py` | `list_materials`, `create_material`, `upload_materials`, `get/update/delete_material` |
 | Profile API | `api/profile.py` | `get/upsert_profile`, `add/remove_missing_skill`, `add/remove_confirmed_skill`, `upload_resume`, `get/download_resume`, `get/save_llm_settings` |
 | Career-platform adapters | `services/jobsources/` | `registry.detect_adapter`, adapters: `workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`; `poller.poll_all`/`poll_org`/`upsert_listing` |
+| Style-reference retrieval | `services/material_refs.py` | `style_references` (past materials → prompt block for tailored docs) |
+| Docx resume tools | `services/resume_docx.py`, `services/resume_format.py` | `markdown_to_docx`/`template_path`, `analyze_docx`/`apply_fixes` (format check + normalize) |
 | Scheduler | `scheduler.py` | `start_scheduler`, `stop_scheduler` (interval Gmail sync) |
 | Gmail — OAuth tokens | `services/gmail/tokens.py` | `build_auth_url`, `complete_authorization`, `get_access_token`, `is_connected` |
 | Gmail — REST client | `services/gmail/client.py` | `GmailClient`, `parse_message`, `extract_email_address`, `HistoryExpiredError` |
