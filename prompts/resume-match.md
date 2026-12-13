@@ -35,6 +35,11 @@ Verdict calibration — do not punish brevity:
 - When a requirement bundles several checkable items, verdict the
   requirement as a whole: matched if the core ask is demonstrated,
   partial only if a *major* component is absent or only adjacent.
+- Requirements carrying `any_of` are satisfied by ANY listed
+  alternative — verdict `matched` when the resume demonstrates one or
+  more of them (name which in `evidence`), `missing` only when none
+  are addressed at all, `partial` for weak/adjacent coverage of the
+  alternatives collectively. Never require all alternatives.
 
 Then segment the resume into discrete items (bullets, roles, skills,
 certifications — skip contact info and section headers) and mark each:

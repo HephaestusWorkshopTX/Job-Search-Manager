@@ -21,7 +21,8 @@ Return ONLY a JSON object (no markdown, no commentary) with this shape:
     {
       "text": "short requirement phrase, e.g. '5+ years Python'",
       "kind": "must_have | nice_to_have | responsibility",
-      "category": "skill | domain | experience | education | certification | other"
+      "category": "skill | domain | experience | education | certification | other",
+      "any_of": ["alternative", "phrases"]
     }
   ]
 }
@@ -39,6 +40,14 @@ Rules:
 - Keep genuinely single requirements whole: alternative credential
   paths ("PhD or Master's + 5 years"), named methodologies, and
   degree+field pairs ("PhD in Computer Science") are one item each.
+- `any_of`: when ONE requirement is satisfied by ANY of several
+  interchangeable options — "experience with LangGraph, Langfuse,
+  pgvector, or OpenSearch", "cloud services (GCP/AWS)", "Salesforce
+  or HubSpot" — keep it as a single item and add `any_of` listing the
+  alternative phrases verbatim. Omit `any_of` for ordinary
+  requirements, and do NOT use it for alternative credential paths
+  (those are different routes to the same qualification, not
+  interchangeable skills).
 - Keep `text` under 12 words. Merge duplicates. Max 30 requirements,
   must-haves first.
 - Ignore boilerplate (EEO statements, benefits, application instructions).
