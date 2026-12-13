@@ -429,6 +429,10 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                       title={`${req.verdict} — resume-vs-requirements verdict`}
                       className={`text-2xl leading-none ${
                         VERDICT_GLYPH_STYLES[req.verdict] ?? 'text-neutral-400'
+                      } ${
+                        confirmedHits.length > 0 || missingHits.length > 0
+                          ? 'opacity-40'
+                          : ''
                       }`}
                     >
                       {VERDICT_GLYPHS[req.verdict] ?? '•'}
