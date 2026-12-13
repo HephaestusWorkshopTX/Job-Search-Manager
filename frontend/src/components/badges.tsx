@@ -66,5 +66,24 @@ export function SourceBadge({ source, subtle = false }: { source: string; subtle
   )
 }
 
+/** Thin lineart external-link arrow — replaces the heavy ↗ glyph. */
+export function ExternalLinkIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M7 17 17 7" />
+      <path d="M8 7h9v9" />
+    </svg>
+  )
+}
+
 export { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER }
 export type { MailSource }

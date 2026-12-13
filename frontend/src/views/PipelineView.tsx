@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type ApplicationInput } from '../api'
 import type { Application, ApplicationKind, ApplicationStage, JobListing } from '../types'
-import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER, SourceBadge } from '../components/badges'
+import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER, SourceBadge, ExternalLinkIcon } from '../components/badges'
 import { CARD_CLASS, LocationMeta, ReportScoreStat, ScoreStat, timeAgo } from '../components/jobcard'
 import { MatchReport } from '../components/MatchReport'
 import { ListingDetail } from '../components/ListingDetail'
@@ -264,7 +264,7 @@ export function PipelineView({
                         rel="noreferrer"
                         className="mt-1 block text-sm font-medium text-sky-300 hover:text-sky-200"
                       >
-                        {roleLabel} ↗
+                        {roleLabel} <ExternalLinkIcon className="ml-0.5 inline h-[1em] w-[1em] align-[-0.15em]" />
                       </a>
                     ) : (
                       <p className="mt-1 text-sm font-medium text-neutral-200">{roleLabel}</p>

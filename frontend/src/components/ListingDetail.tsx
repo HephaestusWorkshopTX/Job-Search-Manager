@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
+import { ExternalLinkIcon } from './badges'
 import { ReportScoreStat } from './jobcard'
 
 const POLL_MS = 4_000
@@ -251,7 +252,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
               rel="noreferrer"
               className="rounded-lg border border-neutral-700 px-2.5 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
             >
-              Open ↗
+              Open <ExternalLinkIcon className="ml-0.5 inline h-[1em] w-[1em] align-[-0.15em]" />
             </a>
             <button
               onClick={onClose}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
+import { ExternalLinkIcon } from './badges'
 import type { TrackedOrg } from '../types'
 
 interface TrackedOrgsProps {
@@ -158,7 +159,7 @@ function OrgRow({
           className="text-xs text-sky-400 hover:text-sky-300"
           title={org.careers_url}
         >
-          careers ↗
+          careers <ExternalLinkIcon className="ml-0.5 inline h-[1em] w-[1em] align-[-0.15em]" />
         </a>
       )}
       {org.domain_aliases && (

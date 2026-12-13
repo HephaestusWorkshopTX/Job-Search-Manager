@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Application, JunkReason, MailKind, Message, RiskFlag, Thread } from '../types'
-import { SourceBadge } from '../components/badges'
+import { SourceBadge, ExternalLinkIcon } from '../components/badges'
 import { GmailBar, type GmailStatus } from '../components/GmailBar'
 
 function timeAgo(iso: string): string {
@@ -457,7 +457,7 @@ function ThreadRow({
           rel="noreferrer"
           className="mt-2 block text-sm font-medium text-sky-300 hover:text-sky-200"
         >
-          {thread.subject} ↗
+          {thread.subject} <ExternalLinkIcon className="ml-0.5 inline h-[1em] w-[1em] align-[-0.15em]" />
         </a>
       ) : (
         <p className="mt-2 text-sm font-medium">{thread.subject}</p>
