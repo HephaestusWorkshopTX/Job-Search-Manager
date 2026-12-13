@@ -217,16 +217,56 @@ _KIND_WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0, "responsibility": 1.0}
 _VERDICT_VALUES = {"matched": 1.0, "partial": 0.5, "missing": 0.0}
 
 
+_OR_SPLIT_RE = re.compile(r"\s+or\s+|/", re.IGNORECASE)
+
+
+def _req_alternatives(req: dict[str, Any]) -> list[str]:
+    """Alternative phrases for an either/or requirement.
+
+    Prefers the extractor's explicit ``any_of`` list; falls back to
+    splitting the requirement text on "or"/"/" so reports generated
+    before any_of existed still get OR semantics.
+    """
+    any_of = req.get("any_of")
+    if isinstance(any_of, list) and any_of:
+        return [str(a).strip(" .,;:()") for a in any_of if str(a).strip()]
+    text = str(req.get("text") or "")
+    lowered = text.lower()
+    if " or " not in lowered and "/" not in text:
+        return []
+    return [p for p in (s.strip(" .,;:()") for s in _OR_SPLIT_RE.split(text)) if p]
+
+
 def _override_verdict(
-    req_text: str,
+    req: dict[str, Any],
     missing_skills: list[str] | None,
     confirmed_skills: list[str] | None,
 ) -> str | None:
     """Profile adjudication of a requirement verdict.
 
-    missing_skills win over confirmed_skills when fuzzy matching hits
-    both — contradictory profile data shouldn't inflate the score.
+    Either/or requirements follow OR semantics: a confirmed skill
+    covering ANY alternative satisfies the requirement, while missing
+    skills only zero it when they cover EVERY alternative — lacking
+    "nanotechnology" can't fail "nanotech or CS/AI" when the CS branch
+    stands. On plain requirements missing_skills win over
+    confirmed_skills when fuzzy matching hits both — contradictory
+    profile data shouldn't inflate the score.
     """
+    alternatives = _req_alternatives(req)
+    if alternatives:
+
+        def _covered(skills: list[str] | None, phrase: str) -> bool:
+            return any(
+                skill_covers_requirement(phrase, s) for s in skills or []
+            )
+
+        if any(_covered(confirmed_skills, alt) for alt in alternatives):
+            return "matched"
+        if all(_covered(missing_skills, alt) for alt in alternatives):
+            return "missing"
+        return None
+
+    req_text = str(req.get("text") or "")
     if missing_skills and any(
         skill_covers_requirement(req_text, s) for s in missing_skills
     ):
@@ -254,9 +294,7 @@ def report_score(
     possible = 0.0
     for req in requirements or []:
         verdict = req.get("verdict")
-        override = _override_verdict(
-            str(req.get("text") or ""), missing_skills, confirmed_skills
-        )
+        override = _override_verdict(req, missing_skills, confirmed_skills)
         if override is not None:
             verdict = override
         value = _VERDICT_VALUES.get(verdict)

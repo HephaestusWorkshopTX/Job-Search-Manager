@@ -167,3 +167,46 @@ class TestReportScore:
             )
             == 0
         )
+
+    def test_report_score_or_requirement_semantics(self) -> None:
+        from app.services.ai.analysis import report_score
+
+        # "nanotech or CS/AI" — lacking nanotech alone can't fail it.
+        or_req = {
+            "kind": "must_have",
+            "verdict": "matched",
+            "text": "Experience in nanotechnology or computer science domain",
+        }
+        assert (
+            report_score(
+                [or_req], missing_skills=["nanotechnology"]
+            )
+            == 100
+        )
+        # ...but lacking EVERY alternative does.
+        assert (
+            report_score(
+                [or_req],
+                missing_skills=["nanotechnology", "computer science"],
+            )
+            == 0
+        )
+        # A confirmed skill covering any alternative satisfies it even
+        # when the resume verdict was missing.
+        assert (
+            report_score(
+                [{**or_req, "verdict": "missing"}],
+                confirmed_skills=["computer science"],
+            )
+            == 100
+        )
+        # Explicit any_of list wins over text splitting.
+        any_of_req = {
+            "kind": "must_have",
+            "verdict": "missing",
+            "text": "Experience with LangGraph, Langfuse, pgvector, or OpenSearch",
+            "any_of": ["LangGraph", "Langfuse", "pgvector", "OpenSearch"],
+        }
+        assert (
+            report_score([any_of_req], confirmed_skills=["pgvector"]) == 100
+        )
