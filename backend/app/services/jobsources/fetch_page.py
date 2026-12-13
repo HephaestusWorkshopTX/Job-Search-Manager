@@ -8,6 +8,7 @@ trimmed by html_to_text's block handling and length caps downstream).
 """
 
 import re
+import time
 
 import httpx
 
@@ -38,15 +39,24 @@ def _linkedin_guest_url(url: str) -> str | None:
 
 
 def fetch_posting_text(url: str | None) -> str | None:
-    """Best-effort plain-text extraction of a posting page. None on failure."""
+    """Best-effort plain-text extraction of a posting page. None on failure.
+
+    LinkedIn's guest API rate-limits bursts with empty/429 responses, so
+    retry once after a short pause before giving up.
+    """
     if not url:
         return None
     target = _linkedin_guest_url(url) or url
-    try:
-        with _client() as client:
-            response = client.get(target)
-            response.raise_for_status()
-            text = html_to_text(response.text)
-    except Exception:
-        return None
-    return text[:_MAX_CHARS] or None
+    for attempt in range(2):
+        try:
+            with _client() as client:
+                response = client.get(target)
+                response.raise_for_status()
+                text = html_to_text(response.text)
+        except Exception:
+            text = ""
+        if text:
+            return text[:_MAX_CHARS]
+        if attempt == 0:
+            time.sleep(1.5)
+    return None
