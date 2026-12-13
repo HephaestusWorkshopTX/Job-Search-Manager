@@ -602,6 +602,49 @@ def listing_resume_pdf(
     )
 
 
+@router.get("/{listing_id}/resume.docx")
+def listing_resume_docx(
+    listing_id: int, session: Session = Depends(get_session)
+) -> Response:
+    """Render the stored tailored-resume Markdown to .docx, styled by
+    the uploaded master resume. Requires the master resume to be .docx —
+    pdf/txt/md uploads can't donate formatting."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    tailored = listing.tailored_resume or {}
+    markdown_text = tailored.get("markdown")
+    if tailored.get("status") != "done" or not markdown_text:
+        raise HTTPException(status_code=409, detail="no tailored resume yet")
+
+    from app.services import resume_docx
+
+    profile = session.exec(select(UserProfile)).first()
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Formatted .docx export requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    try:
+        data = resume_docx.markdown_to_docx(markdown_text, template)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"docx export failed: {exc}"
+        ) from exc
+
+    return Response(
+        content=data,
+        media_type=resume_docx.DOCX_MIME,
+        headers={
+            "Content-Disposition": 'inline; filename="tailored-resume.docx"'
+        },
+    )
+
+
 @router.post("/{listing_id}/save", response_model=Application, status_code=201)
 def save_listing(
     listing_id: int, session: Session = Depends(get_session)

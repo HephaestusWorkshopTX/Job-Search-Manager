@@ -42,6 +42,9 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [resumeSaving, setResumeSaving] = useState(false)
   const [materialSaving, setMaterialSaving] = useState(false)
   const [materialSaved, setMaterialSaved] = useState(false)
+  // Formatted .docx export is only possible when the uploaded master
+  // resume is itself a .docx (it donates the styles).
+  const [docxAvailable, setDocxAvailable] = useState(false)
 
   const analysis = listing.match_analysis
   const tailored = listing.tailored_resume
@@ -70,6 +73,17 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
       ),
     )
   }, [tailored?.generated_at]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    api
+      .getResume()
+      .then((r) =>
+        setDocxAvailable(
+          !!r?.filename?.toLowerCase().endsWith('.docx'),
+        ),
+      )
+      .catch(() => setDocxAvailable(false))
+  }, [])
+
   const anyRunning = analysisRunning || resumeRunning
 
   // Refetch while either LLM job runs; both settle into the same row.
@@ -371,6 +385,21 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                     >
                       View PDF
                     </a>
+                    {docxAvailable ? (
+                      <a
+                        href={api.listingResumeDocxUrl(listing.id)}
+                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
+                      >
+                        Download .docx
+                      </a>
+                    ) : (
+                      <span
+                        className="cursor-not-allowed rounded border border-neutral-800 px-2 py-1 text-neutral-600"
+                        title="Formatted .docx export requires a .docx master resume — upload one on the Profile page"
+                      >
+                        .docx needs .docx resume
+                      </span>
+                    )}
                     <button
                       onClick={() => {
                         setResumeDraft(tailored.markdown ?? '')

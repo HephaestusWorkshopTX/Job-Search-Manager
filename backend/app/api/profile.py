@@ -4,7 +4,14 @@ import os
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from sqlmodel import Session, select
 
 from app.db import get_session
@@ -84,8 +91,11 @@ def upsert_profile(
                 if is_excluded_title(listing.title, excluded_kw):
                     listing.status = ListingStatus.FILTERED
                     session.add(listing)
-    if "missing_skills" in data or "confirmed_skills" in data or (
-        "work_authorization" in data
+    if (
+        "missing_skills" in data
+        or "confirmed_skills" in data
+        or "work_authorization" in data
+        or "resume_text" in data
     ):
         _mark_scores_stale(session)
     profile.updated_at = utcnow()
@@ -230,6 +240,34 @@ def get_resume(session: Session = Depends(get_session)) -> ResumeRead:
         filename=profile.resume_filename,
         uploaded_at=profile.resume_uploaded_at,
         text=profile.resume_text,
+    )
+
+
+@router.get("/resume/download")
+def download_resume(session: Session = Depends(get_session)) -> Response:
+    """Serve the stored master-resume file in its original format —
+    the same bytes that were uploaded (docx/pdf/txt/md)."""
+    profile = _profile_or_404(session)
+    filename = profile.resume_filename or "resume"
+    safe = _SAFE_NAME_RE.sub("_", filename)[:120] or "resume"
+    path = _RESUME_DIR / safe
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="resume file not found")
+    ext = Path(filename).suffix.lower() or ".bin"
+    media_types = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".txt": "text/plain",
+        ".md": "text/markdown",
+    }
+    return Response(
+        content=path.read_bytes(),
+        media_type=media_types.get(ext, "application/octet-stream"),
+        headers={
+            "Content-Disposition": (
+                f'inline; filename="{filename}"'
+            )
+        },
     )
 
 

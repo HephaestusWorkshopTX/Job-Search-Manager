@@ -11,9 +11,9 @@
 | Threads API | `api/threads.py` | `list_threads`, `get_thread`, `update_thread` (link/unlink), `list_messages` |
 | Gmail API | `api/gmail.py` | `gmail_auth_url`, `gmail_callback`, `gmail_status`, `gmail_sync_now`, `gmail_configured` |
 | Tracked orgs API | `api/tracked_orgs.py` | `list_tracked_orgs`, `create_tracked_org`, `update_tracked_org`, `delete_tracked_org` |
-| Listings API | `api/listings.py` | `list_listings`, `poll_now`, `save/unsave/restore/dismiss`, `tailor_listing_resume`, `update_listing_resume` |
+| Listings API | `api/listings.py` | `list_listings`, `poll_now`, `save/unsave/restore/dismiss`, `tailor_listing_resume`, `update_listing_resume`, `listing_resume_pdf/docx` |
 | Materials API | `api/materials.py` | `list_materials`, `create_material`, `upload_materials`, `get/update/delete_material` |
-| Profile API | `api/profile.py` | `get/upsert_profile`, `add/remove_missing_skill`, `add/remove_confirmed_skill`, `upload_resume`, `get/save_llm_settings` |
+| Profile API | `api/profile.py` | `get/upsert_profile`, `add/remove_missing_skill`, `add/remove_confirmed_skill`, `upload_resume`, `get/download_resume`, `get/save_llm_settings` |
 | Career-platform adapters | `services/jobsources/` | `registry.detect_adapter`, adapters: `workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`; `poller.poll_all`/`poll_org`/`upsert_listing` |
 | Scheduler | `scheduler.py` | `start_scheduler`, `stop_scheduler` (interval Gmail sync) |
 | Gmail — OAuth tokens | `services/gmail/tokens.py` | `build_auth_url`, `complete_authorization`, `get_access_token`, `is_connected` |

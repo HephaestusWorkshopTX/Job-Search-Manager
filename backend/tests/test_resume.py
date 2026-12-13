@@ -75,6 +75,45 @@ class TestResumeEndpoints:
         assert got.status_code == 200
         assert got.json()["text"] == "Jane Doe\nSenior Engineer"
 
+    def test_download_resume_serves_original_file(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
+    ) -> None:
+        monkeypatch.setattr(
+            "app.services.gmail.tokens.account_email", lambda: "me@test.com"
+        )
+        monkeypatch.setattr("app.api.profile._RESUME_DIR", tmp_path / "resumes")
+
+        payload = b"Jane Doe\nSenior Engineer\nspecial chars: \xc3\xa9"
+        resp = client.post(
+            "/api/profile/resume",
+            files={"file": ("cv.txt", payload, "text/plain")},
+        )
+        assert resp.status_code == 200
+
+        got = client.get("/api/profile/resume/download")
+        assert got.status_code == 200
+        assert got.content == payload
+        assert "cv.txt" in got.headers["content-disposition"]
+
+    def test_download_resume_404_without_file(
+        self, client: TestClient, session
+    ) -> None:
+        from app.models import UserProfile
+
+        session.add(
+            UserProfile(
+                email="me@test.com",
+                resume_filename="ghost.docx",
+                resume_text="text",
+            )
+        )
+        session.commit()
+        resp = client.get("/api/profile/resume/download")
+        assert resp.status_code == 404
+
     def test_get_resume_404_without_profile(self, client: TestClient) -> None:
         assert client.get("/api/profile/resume").status_code == 404
 

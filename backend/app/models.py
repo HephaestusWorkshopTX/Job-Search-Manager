@@ -446,6 +446,7 @@ class ProfileUpdate(SQLModel):
     work_authorization: Optional[str] = None
     missing_skills: Optional[list[str]] = None
     confirmed_skills: Optional[list[str]] = None
+    resume_text: Optional[str] = None
 
 
 class MissingSkillIn(SQLModel):

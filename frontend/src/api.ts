@@ -174,6 +174,7 @@ export const api = {
       body: JSON.stringify({ changes, structural }),
     }),
   listingResumePdfUrl: (id: number) => `/api/listings/${id}/resume.pdf`,
+  listingResumeDocxUrl: (id: number) => `/api/listings/${id}/resume.docx`,
   updateListingResume: (id: number, markdown: string) =>
     request<JobListing>(`/listings/${id}/resume`, {
       method: 'PUT',
@@ -201,6 +202,7 @@ export const api = {
     return response.json() as Promise<UserProfile>
   },
   getResume: () => request<ResumeInfo>('/profile/resume'),
+  resumeDownloadUrl: () => '/api/profile/resume/download',
 
   listMaterials: (opts?: { kind?: MaterialKind; q?: string }) => {
     const params = new URLSearchParams()

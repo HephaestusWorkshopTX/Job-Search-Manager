@@ -56,6 +56,13 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
               {info.uploaded_at && (
                 <span className="text-xs text-neutral-500">uploaded {timeAgo(info.uploaded_at)}</span>
               )}
+              <a
+                href={api.resumeDownloadUrl()}
+                className="text-xs text-sky-400 hover:text-sky-300"
+                title="Download the uploaded resume file"
+              >
+                download
+              </a>
               {info.text && (
                 <button
                   onClick={() => setShowText((v) => !v)}
@@ -91,7 +98,10 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
             >
               {uploading ? 'Uploading…' : info?.filename ? 'Replace resume' : 'Upload resume'}
             </button>
-            <span className="text-xs text-neutral-500">.pdf, .docx, .txt, .md — max 10 MB</span>
+            <span className="text-xs text-neutral-500">
+              .pdf, .docx, .txt, .md — max 10 MB. Upload .docx to enable
+              formatted resume exports.
+            </span>
             {notice && <span className="text-xs text-emerald-400">{notice}</span>}
             {error && <span className="text-xs text-red-400">{error}</span>}
           </div>
