@@ -526,7 +526,7 @@ export function ProfileCard() {
             </div>
           </Section>
 
-          <Section title="Qualifications you have (not on resume)">
+          <Section title="Non-Resume Qualifications">
             <p className="text-xs text-neutral-500">
               Things that satisfy job requirements but don't belong on a
               resume — citizenship details, work-authorization specifics,
