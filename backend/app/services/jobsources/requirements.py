@@ -300,8 +300,58 @@ _PHRASE_STOPWORDS = {
     "knowledge", "including", "include", "minimum", "strong", "excellent",
     "must", "will", "are", "was", "were", "has", "have", "had", "this",
     "that", "from", "into", "over", "under", "per", "via", "etc", "new",
+    # Short function words that become visible now that 3-letter tokens
+    # are extracted ("AWS", "SQL", "API" must survive; these must not).
+    "not", "all", "any", "can", "may", "our", "out", "use", "used",
+    "using", "its", "who", "how", "you", "your",
 }
-_PHRASE_TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{3,}")
+# 3+ chars so real skills like AWS/SQL/API/GCP survive; 2-letter tokens
+# ("R", "Go", "C") stay excluded — too ambiguous to match safely.
+_PHRASE_TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{2,}")
+
+# Canonical spellings for equivalent skill terms — applied to both the
+# saved phrase and the JD window so either side's dialect matches.
+_TERM_ALIASES = {
+    "js": "javascript",
+    "ts": "typescript",
+    "k8s": "kubernetes",
+    "golang": "go",
+    "csharp": "c#",
+    "nodejs": "node",
+    "node.js": "node",
+    "postgresql": "postgres",
+    "psql": "postgres",
+}
+
+# Two-letter alias tokens ("JS", "TS") sit below the main token regex's
+# 3-char floor — extract them separately, aliases only, so "go" or "R"
+# can't turn every JD into a match.
+_SHORT_ALIAS_RE = re.compile(r"\b[a-z]{2}\b")
+
+
+def _canon_term(term: str) -> str:
+    """Normalize a token: alias expansion, then light depluralization."""
+    term = _TERM_ALIASES.get(term, term)
+    if len(term) > 4 and term.endswith("ies"):
+        return term[:-3] + "y"
+    if len(term) > 3 and term.endswith("s") and not term.endswith("ss"):
+        return term[:-1]
+    return term
+
+
+def _term_covered(term: str, window_terms: set[str]) -> bool:
+    """Term matches a window term exactly, or by shared prefix —
+    citizen/citizenship, manage/management — without a stemmer.
+    Prefix requires 5+ chars on the shorter side so "data" can't
+    claim "database" or "post" can't claim "postgres"."""
+    for wt in window_terms:
+        if wt == term:
+            return True
+        if min(len(term), len(wt)) >= 5 and (
+            term.startswith(wt) or wt.startswith(term)
+        ):
+            return True
+    return False
 
 # Pure credential phrases ("PhD", "master's degree") are owned by degree
 # detection — flagging them again as missing-skills would double-count.
@@ -313,11 +363,18 @@ _DEGREE_VOCAB = {
 
 
 def _phrase_terms(phrase: str) -> set[str]:
-    return {
-        t
-        for t in _PHRASE_TOKEN_RE.findall(phrase.lower())
+    raw = phrase.lower()
+    terms = {
+        _canon_term(t)
+        for t in _PHRASE_TOKEN_RE.findall(raw)
         if t not in _PHRASE_STOPWORDS
     }
+    terms.update(
+        _TERM_ALIASES[t]
+        for t in _SHORT_ALIAS_RE.findall(raw)
+        if t in _TERM_ALIASES
+    )
+    return terms
 
 
 def _missing_skill_flags(
@@ -347,7 +404,9 @@ def _missing_skill_flags(
         terms = _phrase_terms(phrase)
         if not terms or terms <= _DEGREE_VOCAB:
             continue
-        if any(terms <= wt for wt in window_terms):
+        if any(
+            all(_term_covered(t, wt) for t in terms) for wt in window_terms
+        ):
             flags.append({"code": "missing-skill", "label": phrase})
     return flags
 

@@ -236,6 +236,31 @@ class TestFitFlags:
         )
         assert all(f["code"] != "missing-skill" for f in fit["flags"])
 
+    def test_missing_skill_three_letter_acronym_matches(self) -> None:
+        # "AWS" is 3 chars — must survive tokenization to be flaggable.
+        jd = (
+            "Software Engineer\n\n"
+            "Basic Qualifications\n"
+            "- 5+ years Python\n"
+            "- Experience with AWS, Docker, and Kubernetes\n"
+        )
+        fit = fit_flags(jd, _CANDIDATE_RESUME, missing_skills=["AWS"])
+        labels = [f["label"] for f in fit["flags"] if f["code"] == "missing-skill"]
+        assert labels == ["AWS"]
+
+    def test_missing_skill_alias_and_prefix_tolerance(self) -> None:
+        jd = (
+            "Software Engineer\n\n"
+            "Basic Qualifications\n"
+            "- Kubernetes experience required\n"
+            "- US citizen or permanent resident\n"
+        )
+        fit = fit_flags(
+            jd, _CANDIDATE_RESUME, missing_skills=["k8s", "citizenship"]
+        )
+        labels = [f["label"] for f in fit["flags"] if f["code"] == "missing-skill"]
+        assert labels == ["k8s", "citizenship"]
+
     def test_degree_only_phrase_not_double_flagged(self) -> None:
         fit = fit_flags(
             _CARIS_STYLE_JD,
