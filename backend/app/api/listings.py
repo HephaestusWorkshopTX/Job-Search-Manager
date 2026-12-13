@@ -229,9 +229,17 @@ def _ensure_application_listings(session: Session) -> int:
 
 def _score_listings(session: Session, *, force: bool) -> dict:
     profile = session.exec(select(UserProfile)).first()
-    from app.services.resume import clean_resume_text
+    from app.services.resume import augment_resume_text, clean_resume_text
 
-    resume_text = clean_resume_text(profile.resume_text) if profile else None
+    cleaned = clean_resume_text(profile.resume_text) if profile else ""
+    resume_text = (
+        augment_resume_text(
+            cleaned,
+            profile.work_authorization if profile else None,
+            profile.confirmed_skills if profile else None,
+        )
+        or None
+    )
     role_kw = parse_role_keywords(profile.role_domains if profile else None)
     # Tracked jobs get the same pipeline: ensure each application has a
     # backing listing before computing what needs rescoring.
@@ -357,9 +365,17 @@ def _enrich_worker() -> None:
     try:
         with Session(engine) as session:
             profile = session.exec(select(UserProfile)).first()
-            from app.services.resume import clean_resume_text
+            from app.services.resume import augment_resume_text, clean_resume_text
 
-            resume_text = clean_resume_text(profile.resume_text) if profile else None
+            _cleaned = clean_resume_text(profile.resume_text) if profile else ""
+            resume_text = (
+                augment_resume_text(
+                    _cleaned,
+                    profile.work_authorization if profile else None,
+                    profile.confirmed_skills if profile else None,
+                )
+                or None
+            )
             role_kw = parse_role_keywords(
                 profile.role_domains if profile else None
             )

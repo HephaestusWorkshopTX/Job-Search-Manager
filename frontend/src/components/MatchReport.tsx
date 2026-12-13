@@ -249,9 +249,12 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
   const [activeKind, setActiveKind] = useState(groups[0]?.[0] ?? '')
   const active = groups.find(([k]) => k === activeKind) ?? groups[0]
 
-  // Missing-skill confirmation: phrases the user lacks are saved to the
-  // profile and penalize matching JDs on future scores.
+  // Missing/confirmed-skill feedback: phrases the user lacks penalize
+  // matching JDs; phrases they hold (but aren't resume-worthy) satisfy
+  // requirements at match time. The two lists are kept mutually
+  // exclusive — saving one removes the phrase from the other.
   const [missingSkills, setMissingSkills] = useState<string[] | null>(null)
+  const [confirmedSkills, setConfirmedSkills] = useState<string[] | null>(null)
   const [skillSaving, setSkillSaving] = useState<number | null>(null)
   const [skillError, setSkillError] = useState<string | null>(null)
   const [rescoring, setRescoring] = useState(false)
@@ -259,13 +262,31 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
   useEffect(() => {
     api
       .getProfile()
-      .then((p) => setMissingSkills(p?.missing_skills ?? []))
-      .catch(() => setMissingSkills([]))
+      .then((p) => {
+        setMissingSkills(p?.missing_skills ?? [])
+        setConfirmedSkills(p?.confirmed_skills ?? [])
+      })
+      .catch(() => {
+        setMissingSkills([])
+        setConfirmedSkills([])
+      })
   }, [])
 
-  const savedPhrases = new Set(
-    (missingSkills ?? []).map((s) => s.trim().toLowerCase()),
-  )
+  const norm = (s: string) => s.trim().toLowerCase()
+  const savedMissing = new Set((missingSkills ?? []).map(norm))
+  const savedConfirmed = new Set((confirmedSkills ?? []).map(norm))
+
+  const rescoreQuietly = async () => {
+    setRescoring(true)
+    // Scores are stale-marked server-side; rescore so the change is
+    // visible immediately rather than on the next poll.
+    try {
+      await api.scoreListings()
+    } catch {
+      /* stale marks remain — next /score run picks them up */
+    }
+    setRescoring(false)
+  }
 
   const confirmMissing = async (idx: number, text: string) => {
     setSkillSaving(idx)
@@ -273,15 +294,31 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
     try {
       const res = await api.addMissingSkill(text)
       setMissingSkills(res.missing_skills)
-      setRescoring(true)
-      // Scores are stale-marked server-side; rescore so the change is
-      // visible immediately rather than on the next poll.
-      try {
-        await api.scoreListings()
-      } catch {
-        /* stale marks remain — next /score run picks them up */
+      if (savedConfirmed.has(norm(text))) {
+        const rm = await api.removeConfirmedSkill(text)
+        setConfirmedSkills(rm.confirmed_skills)
       }
+      await rescoreQuietly()
+      onMissingSkillSaved?.()
+    } catch (err) {
+      setSkillError(err instanceof Error ? err.message : 'Failed to save')
       setRescoring(false)
+    } finally {
+      setSkillSaving(null)
+    }
+  }
+
+  const confirmHave = async (idx: number, text: string) => {
+    setSkillSaving(idx)
+    setSkillError(null)
+    try {
+      const res = await api.addConfirmedSkill(text)
+      setConfirmedSkills(res.confirmed_skills)
+      if (savedMissing.has(norm(text))) {
+        const rm = await api.removeMissingSkill(text)
+        setMissingSkills(rm.missing_skills)
+      }
+      await rescoreQuietly()
       onMissingSkillSaved?.()
     } catch (err) {
       setSkillError(err instanceof Error ? err.message : 'Failed to save')
@@ -376,19 +413,33 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                       </p>
                     )}
                     {(req.verdict === 'missing' || req.verdict === 'partial') && (
-                      <div className="mt-1.5">
-                        {savedPhrases.has(req.text.trim().toLowerCase()) ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        {savedConfirmed.has(norm(req.text)) ? (
+                          <span className="text-xs text-sky-400">
+                            you have this — counts as held (not added to resume)
+                          </span>
+                        ) : savedMissing.has(norm(req.text)) ? (
                           <span className="text-xs text-emerald-400">
                             saved to profile — flags matching jobs
                           </span>
                         ) : (
-                          <button
-                            onClick={() => void confirmMissing(i, req.text)}
-                            disabled={skillSaving === i}
-                            className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:border-amber-600 hover:text-amber-300 disabled:opacity-50"
-                          >
-                            {skillSaving === i ? 'Saving…' : "I don't have this"}
-                          </button>
+                          <>
+                            <button
+                              onClick={() => void confirmMissing(i, req.text)}
+                              disabled={skillSaving === i}
+                              className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:border-amber-600 hover:text-amber-300 disabled:opacity-50"
+                            >
+                              {skillSaving === i ? 'Saving…' : "I don't have this"}
+                            </button>
+                            <button
+                              onClick={() => void confirmHave(i, req.text)}
+                              disabled={skillSaving === i}
+                              title="You hold this but it doesn't belong on a resume (e.g. citizenship, work authorization) — satisfies the requirement at match time"
+                              className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:border-sky-600 hover:text-sky-300 disabled:opacity-50"
+                            >
+                              I have this
+                            </button>
+                          </>
                         )}
                       </div>
                     )}

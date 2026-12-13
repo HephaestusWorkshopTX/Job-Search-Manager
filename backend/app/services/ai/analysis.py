@@ -288,10 +288,22 @@ def _profile_resume(session: Session) -> tuple[str, str]:
     same cleaned text the LLM consumes, so it only changes when the
     analysis input actually changes."""
     profile = session.exec(select(UserProfile)).first()
-    from app.services.resume import clean_resume_text, fingerprint_resume_text
+    from app.services.resume import (
+        augment_resume_text,
+        clean_resume_text,
+        fingerprint_resume_text,
+    )
 
     cleaned = clean_resume_text(profile.resume_text) if profile else ""
-    return cleaned, fingerprint_resume_text(cleaned)
+    # Match analyst sees held-but-not-resume-visible qualifications;
+    # the fingerprint stays on the cleaned resume only so report
+    # staleness keeps tracking resume uploads, not profile edits.
+    matching = augment_resume_text(
+        cleaned,
+        profile.work_authorization if profile else None,
+        profile.confirmed_skills if profile else None,
+    )
+    return matching, fingerprint_resume_text(cleaned)
 
 
 def _run_analysis(session: Session, app: Application) -> None:

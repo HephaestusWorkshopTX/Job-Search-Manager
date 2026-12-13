@@ -241,6 +241,16 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ phrase }),
     }),
+  addConfirmedSkill: (phrase: string) =>
+    request<{ confirmed_skills: string[] }>('/profile/confirmed-skills', {
+      method: 'POST',
+      body: JSON.stringify({ phrase }),
+    }),
+  removeConfirmedSkill: (phrase: string) =>
+    request<{ confirmed_skills: string[] }>('/profile/confirmed-skills', {
+      method: 'DELETE',
+      body: JSON.stringify({ phrase }),
+    }),
   getLlmSettings: () => request<LLMSettings>('/profile/llm'),
   saveLlmSettings: (providers: {
     name: string

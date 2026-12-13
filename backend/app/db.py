@@ -76,6 +76,7 @@ def _migrate_sqlite(engine) -> None:
             "resume_uploaded_at": "DATETIME",
             "llm_providers": "TEXT",
             "missing_skills": "TEXT",
+            "confirmed_skills": "TEXT",
         },
     }
     with engine.connect() as conn:

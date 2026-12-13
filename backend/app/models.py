@@ -259,6 +259,13 @@ class UserProfile(SQLModel, table=True):
     missing_skills: Optional[list] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Qualifications the user HAS that don't belong on a resume — work
+    # authorization details, citizenship, relocation/travel flexibility,
+    # certifications kept off the page. Appended to the resume text seen
+    # by the scorer and match analyst (never the resume writer).
+    confirmed_skills: Optional[list] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     updated_at: datetime = Field(default_factory=utcnow)
 
     @property
@@ -419,6 +426,7 @@ class ProfileRead(SQLModel):
     resume_uploaded_at: Optional[datetime]
     resume_fingerprint: Optional[str]
     missing_skills: Optional[list[str]] = None
+    confirmed_skills: Optional[list[str]] = None
     updated_at: datetime
 
 
@@ -437,6 +445,7 @@ class ProfileUpdate(SQLModel):
     salary_expectation: Optional[str] = None
     work_authorization: Optional[str] = None
     missing_skills: Optional[list[str]] = None
+    confirmed_skills: Optional[list[str]] = None
 
 
 class MissingSkillIn(SQLModel):

@@ -214,6 +214,37 @@ def resume_fingerprint(raw_text: str | None) -> str:
     return fingerprint_resume_text(clean_resume_text(raw_text))
 
 
+def augment_resume_text(
+    cleaned_text: str,
+    work_authorization: str | None = None,
+    confirmed_skills: list | None = None,
+) -> str:
+    """Append held-but-not-resume-visible qualifications to the resume
+    text used for *matching*.
+
+    Things like work authorization, citizenship, or willingness to
+    travel never belong on a resume but DO satisfy JD requirements —
+    the scorer and match analyst should see them as evidence. Resume
+    *generation* must NOT use this: confirmed items would leak into
+    tailored resumes as fabricated content.
+    """
+    parts: list[str] = []
+    if work_authorization and work_authorization.strip():
+        parts.append(f"Work authorization: {work_authorization.strip()}")
+    for skill in confirmed_skills or []:
+        phrase = " ".join(str(skill).split())
+        if phrase:
+            parts.append(phrase)
+    if not cleaned_text or not parts:
+        return cleaned_text
+    block = "\n".join(f"- {p}" for p in parts)
+    return (
+        f"{cleaned_text}\n\n"
+        "Confirmed qualifications (held, not necessarily shown on resume):\n"
+        f"{block}"
+    )
+
+
 def _pdf_text(data: bytes) -> str:
     try:
         from pypdf import PdfReader

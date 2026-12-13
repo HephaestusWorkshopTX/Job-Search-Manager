@@ -84,7 +84,9 @@ def upsert_profile(
                 if is_excluded_title(listing.title, excluded_kw):
                     listing.status = ListingStatus.FILTERED
                     session.add(listing)
-    if "missing_skills" in data:
+    if "missing_skills" in data or "confirmed_skills" in data or (
+        "work_authorization" in data
+    ):
         _mark_scores_stale(session)
     profile.updated_at = utcnow()
     session.commit()
@@ -139,6 +141,47 @@ def remove_missing_skill(
         session.commit()
         session.refresh(profile)
     return {"missing_skills": profile.missing_skills or []}
+
+
+@router.post("/confirmed-skills")
+def add_confirmed_skill(
+    payload: MissingSkillIn, session: Session = Depends(get_session)
+) -> dict:
+    """Confirm a qualification the user HAS that isn't resume-worthy —
+    appended to the resume text the scorer and match analyst see."""
+    profile = _profile_for_write(session)
+    phrase = " ".join(payload.phrase.split())
+    if len(phrase) < 3:
+        raise HTTPException(status_code=422, detail="phrase too short")
+    skills = [str(s) for s in (profile.confirmed_skills or [])]
+    if not any(s.strip().lower() == phrase.lower() for s in skills):
+        skills.append(phrase)
+        profile.confirmed_skills = skills
+        profile.updated_at = utcnow()
+        _mark_scores_stale(session)
+        session.commit()
+        session.refresh(profile)
+    return {"confirmed_skills": profile.confirmed_skills or []}
+
+
+@router.delete("/confirmed-skills")
+def remove_confirmed_skill(
+    payload: MissingSkillIn, session: Session = Depends(get_session)
+) -> dict:
+    profile = _profile_or_404(session)
+    phrase = payload.phrase.strip().lower()
+    skills = [
+        s
+        for s in (profile.confirmed_skills or [])
+        if str(s).strip().lower() != phrase
+    ]
+    if len(skills) != len(profile.confirmed_skills or []):
+        profile.confirmed_skills = skills or None
+        profile.updated_at = utcnow()
+        _mark_scores_stale(session)
+        session.commit()
+        session.refresh(profile)
+    return {"confirmed_skills": profile.confirmed_skills or []}
 
 
 @router.post("/resume", response_model=ProfileRead)

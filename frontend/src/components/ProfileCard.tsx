@@ -137,7 +137,9 @@ export function ProfileCard() {
   const [salaryCustom, setSalaryCustom] = useState('')
   const [rolePresets, setRolePresets] = useState<Set<string>>(new Set())
   const [missingSkills, setMissingSkills] = useState<string[]>([])
+  const [confirmedSkills, setConfirmedSkills] = useState<string[]>([])
   const [skillInput, setSkillInput] = useState('')
+  const [confirmedInput, setConfirmedInput] = useState('')
   const [skillBusy, setSkillBusy] = useState(false)
   const [email, setEmail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -206,6 +208,7 @@ export function ProfileCard() {
         }
         setRolePresets(presetKeys(ROLE_PRESETS, profile.role_domains))
         setMissingSkills(profile.missing_skills ?? [])
+        setConfirmedSkills(profile.confirmed_skills ?? [])
       })
       .catch((err: unknown) =>
         setError(err instanceof Error ? err.message : 'Failed to load profile'),
@@ -294,6 +297,42 @@ export function ProfileCard() {
       void api.scoreListings().catch(() => {})
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove skill')
+    } finally {
+      setSkillBusy(false)
+    }
+  }
+
+  const addConfirmed = async () => {
+    const phrase = confirmedInput.trim()
+    if (!phrase || skillBusy) return
+    setSkillBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.addConfirmedSkill(phrase)
+      setConfirmedSkills(res.confirmed_skills)
+      setConfirmedInput('')
+      setNotice('Saved — match scores updating')
+      void api.scoreListings().catch(() => {})
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save qualification')
+    } finally {
+      setSkillBusy(false)
+    }
+  }
+
+  const removeConfirmed = async (phrase: string) => {
+    if (skillBusy) return
+    setSkillBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.removeConfirmedSkill(phrase)
+      setConfirmedSkills(res.confirmed_skills)
+      setNotice('Removed — match scores updating')
+      void api.scoreListings().catch(() => {})
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove qualification')
     } finally {
       setSkillBusy(false)
     }
@@ -480,6 +519,57 @@ export function ProfileCard() {
               <button
                 onClick={() => void addSkill()}
                 disabled={skillBusy || !skillInput.trim()}
+                className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm font-medium text-neutral-200 hover:bg-neutral-700 disabled:opacity-50"
+              >
+                {skillBusy ? 'Saving…' : 'Add'}
+              </button>
+            </div>
+          </Section>
+
+          <Section title="Qualifications you have (not on resume)">
+            <p className="text-xs text-neutral-500">
+              Things that satisfy job requirements but don't belong on a
+              resume — citizenship details, work-authorization specifics,
+              relocation/travel flexibility. Your work-authorization field
+              above is included automatically. Resume-worthy skills should
+              go on the resume instead — use match reports' tailoring.
+            </p>
+            {confirmedSkills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {confirmedSkills.map((s) => (
+                  <span
+                    key={s}
+                    className="inline-flex items-center gap-1 rounded-full bg-sky-950 px-2.5 py-1 text-xs text-sky-200"
+                  >
+                    {s}
+                    <button
+                      onClick={() => void removeConfirmed(s)}
+                      disabled={skillBusy}
+                      aria-label={`Remove ${s}`}
+                      className="text-sky-400/60 hover:text-red-400 disabled:opacity-50"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <input
+                value={confirmedInput}
+                onChange={(e) => setConfirmedInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void addConfirmed()
+                  }
+                }}
+                placeholder="e.g. US citizenship, able to relocate, weekend availability"
+                className="flex-1 rounded-md bg-neutral-900 px-2 py-1 text-sm text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
+              />
+              <button
+                onClick={() => void addConfirmed()}
+                disabled={skillBusy || !confirmedInput.trim()}
                 className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm font-medium text-neutral-200 hover:bg-neutral-700 disabled:opacity-50"
               >
                 {skillBusy ? 'Saving…' : 'Add'}

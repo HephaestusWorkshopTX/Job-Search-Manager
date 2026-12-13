@@ -141,6 +141,8 @@ export interface UserProfile {
   resume_fingerprint: string | null
   /** Skills/credentials confirmed missing — flagged on matching JDs. */
   missing_skills?: string[] | null
+  /** Qualifications held but not resume-worthy — satisfy JD requirements. */
+  confirmed_skills?: string[] | null
   updated_at: string
 }
 

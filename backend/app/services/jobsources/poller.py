@@ -290,9 +290,17 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
     budget = [MAX_DESCRIBE_PER_ORG]
     feedback_idx = FeedbackIndex.load(session)
     profile = session.exec(select(UserProfile)).first()
-    from app.services.resume import clean_resume_text
+    from app.services.resume import augment_resume_text, clean_resume_text
 
-    resume_text = clean_resume_text(profile.resume_text) if profile else None
+    _cleaned = clean_resume_text(profile.resume_text) if profile else ""
+    resume_text = (
+        augment_resume_text(
+            _cleaned,
+            profile.work_authorization if profile else None,
+            profile.confirmed_skills if profile else None,
+        )
+        or None
+    )
     geo = parse_target_locations(profile.target_locations if profile else None)
     descriptions = session.exec(select(JobListing.description)).all()
     df = corpus_df(list(descriptions))
