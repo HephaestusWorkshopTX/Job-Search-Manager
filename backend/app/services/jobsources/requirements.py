@@ -6,14 +6,18 @@ under Basic Qualifications for a master's-level candidate). This module
 detects required degree levels from the qualifications section and
 compares them against the degree level inferable from the resume.
 
-Deliberately conservative — only explicit required-language inside a
-qualifications section counts. "PhD preferred", "PhD or equivalent
-experience", and bonus-section mentions never gate.
+Conservative by design — borderline credential language never gates:
+
+- "PhD preferred" / bonus-section mentions are ignored entirely.
+- Alternative pathways ("PhD or Master's + 5 years", "PhD or equivalent
+  experience") are not hard requirements — they set a ``borderline``
+  flag so the listing is marked for human review instead of capped.
+- Only a clean single-path requirement above the held degree caps the
+  match score.
 """
 
 import re
 
-_DEGREE_RANK = {"bachelors": 1, "masters": 2, "phd": 3}
 _DEGREE_LABEL = {1: "bachelors", 2: "masters", 3: "phd"}
 
 # Qualifications-section headers — the window after these is where
@@ -39,8 +43,8 @@ _NEXT_SECTION_RE = re.compile(
 )
 
 _SECTION_WINDOW = 3000
-# Chars after a degree mention where "preferred"/"or equivalent"
-# disqualifies it as a hard requirement.
+# Chars after a degree mention where "preferred" disqualifies it as a
+# hard requirement.
 _MENTION_GUARD = 100
 
 _PHD_MENTION_RE = re.compile(
@@ -52,11 +56,29 @@ _MASTERS_MENTION_RE = re.compile(
 _BACHELORS_MENTION_RE = re.compile(
     r"\bbachelor'?s\b|\bbs\b|\bb\.s\.\b|bachelor\s+of\b", re.I
 )
-
-_SOFTENER_RE = re.compile(
-    r"preferred|plus\b|or\s+equivalent|equivalent\s+(?:experience|"
-    r"substitute)|nice\s+to\s+have|bonus", re.I
+_MENTION_RES = (
+    (3, _PHD_MENTION_RE),
+    (2, _MASTERS_MENTION_RE),
+    (1, _BACHELORS_MENTION_RE),
 )
+
+# "or <another path>" inside a qualifications bullet — the requirement
+# offers alternatives, so no single credential is mandatory. Field
+# lists ("Physics, Medical Physics, or a related discipline") don't
+# match: "discipline"/"field" aren't degree-or-experience words.
+_ALT_PATH_RE = re.compile(
+    r"\bor\s+(?:a\s+|an\s+)?[^.;\n]{0,40}?\b(?:"
+    r"master'?s|bachelor'?s|ph\.?d\.?|phd|ms\b|bs\b|mba|"
+    r"advanced\s+degree|degree|equivalent|experience|substitute)\b|"
+    r"\bequivalent\s+(?:experience|substitute|combination)\b",
+    re.I,
+)
+
+_SOFTENER_RE = re.compile(r"\bpreferred\b", re.I)
+
+# Segment boundaries: bullets, newlines, semicolons, and sentence ends
+# (capital/dash follows the period so "Ph.D." doesn't split itself).
+_SEGMENT_SPLIT_RE = re.compile(r"[\n•·;]+|(?<=\.)\s+(?=[A-Z\-–—*])")
 
 # Explicit required-language anywhere in the text — fallback for JDs
 # without a recognizable qualifications header.
@@ -108,47 +130,64 @@ _RESUME_BACHELORS_RE = re.compile(
 )
 
 
-def _mention_level_ok(window: str) -> bool:
-    """A degree mention counts as required unless softened nearby."""
-    return not _SOFTENER_RE.search(window)
+def _mention_is_preferred(segment: str, start: int) -> bool:
+    guard = segment[start : start + _MENTION_GUARD]
+    return bool(_SOFTENER_RE.search(guard))
 
 
-def _required_degree_in_section(section: str) -> int | None:
-    "Highest required degree level mentioned in a qualifications window."""
-    level = None
-    for rank, pattern in (
-        (3, _PHD_MENTION_RE),
-        (2, _MASTERS_MENTION_RE),
-        (1, _BACHELORS_MENTION_RE),
-    ):
-        for match in pattern.finditer(section):
-            guard = section[match.end() : match.end() + _MENTION_GUARD]
-            if _mention_level_ok(guard):
-                level = rank if level is None else max(level, rank)
-                break
-    return level
+def _segment_levels(segment: str) -> tuple[list[int], list[int]]:
+    """(hard_levels, alt_levels) for one qualifications bullet/sentence.
 
-
-def required_degree(job_text: str | None) -> int | None:
-    """Required degree rank (1=bachelors, 2=masters, 3=phd), or None.
-
-    Primary path: qualifications-section window. Fallback: explicit
-    "X required" phrasing anywhere in the text.
+    A segment offering alternatives — multiple degree mentions or an
+    explicit "or <path>" — contributes every mention to alt_levels:
+    none of them is individually mandatory.
     """
-    if not job_text:
-        return None
-    for match in _REQ_SECTION_RE.finditer(job_text):
-        window = job_text[match.end() : match.end() + _SECTION_WINDOW]
+    mentions: list[tuple[int, int]] = []  # (rank, start)
+    for rank, pattern in _MENTION_RES:
+        for match in pattern.finditer(segment):
+            if not _mention_is_preferred(segment, match.start()):
+                mentions.append((rank, match.start()))
+    if not mentions:
+        return [], []
+    if len({rank for rank, _ in mentions}) > 1 or _ALT_PATH_RE.search(segment):
+        return [], [rank for rank, _ in mentions]
+    return [mentions[0][0]], []
+
+
+def _requirements_windows(text: str) -> list[str]:
+    """Qualifications-section windows where "required" is implied."""
+    windows: list[str] = []
+    for match in _REQ_SECTION_RE.finditer(text):
+        window = text[match.end() : match.end() + _SECTION_WINDOW]
         end = _NEXT_SECTION_RE.search(window)
         if end:
             window = window[: end.start()]
-        level = _required_degree_in_section(window)
-        if level is not None:
-            return level
+        windows.append(window)
+    return windows
+
+
+def _scan_requirements_window(text: str) -> tuple[list[int], list[int]]:
+    """Collect (hard, alt) degree levels across all qualifications windows."""
+    hard: list[int] = []
+    alt: list[int] = []
+    for window in _requirements_windows(text):
+        for segment in _SEGMENT_SPLIT_RE.split(window):
+            seg_hard, seg_alt = _segment_levels(segment)
+            hard.extend(seg_hard)
+            alt.extend(seg_alt)
+    return hard, alt
+
+
+def _explicit_fallback(text: str) -> tuple[list[int], list[int]]:
+    """"X required" phrasing when no qualifications header is found."""
     for rank, pattern in _EXPLICIT_REQ_RES:
-        if pattern.search(job_text):
-            return rank
-    return None
+        match = pattern.search(text)
+        if match:
+            ctx = text[max(0, match.start() - 150) : match.end() + 150]
+            if _ALT_PATH_RE.search(ctx):
+                return [], [rank]
+            return [rank], []
+    return [], []
 
 
 def resume_degree_level(resume_text: str | None) -> int:
@@ -175,17 +214,167 @@ def resume_degree_level(resume_text: str | None) -> int:
     return 0
 
 
-def hard_gaps(job_text: str | None, resume_text: str | None) -> list[str]:
-    """Credential gaps that make the posting unattainable as written.
+def degree_assessment(
+    job_text: str | None, resume_text: str | None
+) -> dict:
+    """Credential assessment for a posting vs the candidate's resume.
 
-    Returns stable gap labels (e.g. "phd-required") for the match
-    breakdown; empty when nothing is clearly required beyond the
-    candidate's held degree.
+    Returns ``required`` (easiest hard-required degree rank, or None),
+    ``held`` (conferred degree rank), ``gap`` (a hard requirement above
+    the held degree), and ``borderline`` (alternative credential
+    pathways exist above the held degree — mark for review, don't cap).
     """
-    required = required_degree(job_text)
-    if required is None:
-        return []
+    text = job_text or ""
     held = resume_degree_level(resume_text)
-    if held >= required:
+    hard, alt = _scan_requirements_window(text)
+    if not hard and not alt:
+        hard, alt = _explicit_fallback(text)
+    required = min(hard) if hard else None
+    mentioned_above_held = [lv for lv in hard + alt if lv > held]
+    borderline = bool(alt) and bool(mentioned_above_held)
+    return {
+        "required": required,
+        "held": held,
+        "alt_levels": sorted(set(alt)),
+        "gap": required is not None and held < required,
+        "borderline": borderline,
+        "levels": sorted(set(hard + alt)),
+    }
+
+
+def required_degree(job_text: str | None) -> int | None:
+    """Required degree rank (1=bachelors, 2=masters, 3=phd), or None.
+
+    Returns the *easiest* hard-required level across qualifications
+    windows — alternative pathways never count as hard requirements.
+    """
+    return degree_assessment(job_text, None)["required"]
+
+
+def hard_gaps(job_text: str | None, resume_text: str | None) -> list[str]:
+    """True credential gaps that make the posting unattainable as written.
+
+    Returns stable gap labels (e.g. "degree-phd-required") for the match
+    breakdown; empty when nothing is clearly required beyond the
+    candidate's held degree — borderline alternatives are flags, not
+    gaps.
+    """
+    assessment = degree_assessment(job_text, resume_text)
+    if not assessment["gap"]:
         return []
-    return [f"degree-{_DEGREE_LABEL[required]}-required"]
+    return [f"degree-{_DEGREE_LABEL[assessment['required']]}-required"]
+
+
+def degree_flags(job_text: str | None, resume_text: str | None) -> list[str]:
+    """Soft credential flags for the match breakdown.
+
+    Borderline alternative pathways ("PhD or Master's + experience")
+    don't cap the score but are recorded so the listing can be marked
+    for a human check.
+    """
+    if degree_assessment(job_text, resume_text)["borderline"]:
+        return ["degree-paths-borderline"]
+    return []
+
+
+# --- Fit flags: visible stretch signals, never filters ---
+
+_DEGREE_DISPLAY = {0: "no conferred degree", 1: "bachelor's", 2: "master's", 3: "PhD"}
+
+# Terms that carry no skill signal inside a user-declared missing-skill
+# phrase — JD boilerplate that would make every phrase match everything.
+_PHRASE_STOPWORDS = {
+    "the", "and", "for", "with", "required", "preferred", "plus", "years",
+    "year", "degree", "experience", "related", "field", "position", "role",
+    "team", "work", "working", "ability", "able", "skills", "skill",
+    "knowledge", "including", "include", "minimum", "strong", "excellent",
+    "must", "will", "are", "was", "were", "has", "have", "had", "this",
+    "that", "from", "into", "over", "under", "per", "via", "etc", "new",
+}
+_PHRASE_TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{3,}")
+
+# Pure credential phrases ("PhD", "master's degree") are owned by degree
+# detection — flagging them again as missing-skills would double-count.
+_DEGREE_VOCAB = {
+    "phd", "ph.d", "ph.d.", "doctorate", "doctoral", "master", "masters",
+    "bachelor", "bachelors", "degree", "ms", "m.s", "m.s.", "bs", "b.s",
+    "b.s.", "mba", "pharmd",
+}
+
+
+def _phrase_terms(phrase: str) -> set[str]:
+    return {
+        t
+        for t in _PHRASE_TOKEN_RE.findall(phrase.lower())
+        if t not in _PHRASE_STOPWORDS
+    }
+
+
+def _missing_skill_flags(
+    text: str, missing_skills: list[str] | None
+) -> list[dict]:
+    """Flags for user-confirmed missing skills found in requirements.
+
+    A skill matches when every significant term of the phrase appears
+    inside one qualifications window — so "wet-lab experience" fires on
+    JDs whose requirements mention both terms, while preferred-section
+    or responsibilities-only mentions don't count.
+    """
+    if not missing_skills:
+        return []
+    windows = _requirements_windows(text)
+    if not windows:
+        return []
+    window_terms = [_phrase_terms(window) for window in windows]
+    flags: list[dict] = []
+    seen: set[str] = set()
+    for skill in missing_skills:
+        phrase = " ".join(str(skill).split())
+        key = phrase.lower()
+        if not phrase or key in seen:
+            continue
+        seen.add(key)
+        terms = _phrase_terms(phrase)
+        if not terms or terms <= _DEGREE_VOCAB:
+            continue
+        if any(terms <= wt for wt in window_terms):
+            flags.append({"code": "missing-skill", "label": phrase})
+    return flags
+
+
+def fit_flags(
+    job_text: str | None,
+    resume_text: str | None,
+    missing_skills: list[str] | None = None,
+) -> dict:
+    """Visible stretch signals for a posting — flags, never filters.
+
+    Returns ``flags`` (``{code, label}`` dicts for the match breakdown)
+    and ``flexible`` (the JD offers credential paths the candidate
+    satisfies — earns a small score bonus upstream).
+    """
+    assessment = degree_assessment(job_text, resume_text)
+    flags: list[dict] = []
+    if assessment["gap"]:
+        flags.append(
+            {
+                "code": "degree-gap",
+                "label": (
+                    f"Requires {_DEGREE_DISPLAY[assessment['required']]}; "
+                    f"you hold {_DEGREE_DISPLAY[assessment['held']]}"
+                ),
+            }
+        )
+    flexible = False
+    if assessment["borderline"]:
+        flags.append(
+            {
+                "code": "degree-borderline",
+                "label": "Alternative credential paths (degree or equivalent experience)",
+            }
+        )
+        flexible = bool(assessment["alt_levels"]) and min(
+            assessment["alt_levels"]
+        ) <= assessment["held"]
+    flags.extend(_missing_skill_flags(job_text or "", missing_skills))
+    return {"flags": flags, "flexible": flexible}

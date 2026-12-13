@@ -404,3 +404,97 @@ class TestListingDetail:
         session.commit()
         session.refresh(orphan)
         assert client.get(f"/api/applications/{orphan.id}/listing").status_code == 404
+
+
+class TestTrackedJobScoring:
+    """Rescore must cover tracked jobs (applications), not just
+    discovered listings — each JOB application with a URL gets a
+    backing listing so it flows through the same pipeline."""
+
+    _JD = "We need a python engineer with kubernetes experience."
+
+    def _app(self, client, **fields) -> int:
+        payload = {"company": "Acme", "role": "Engineer", **fields}
+        resp = client.post("/api/applications", json=payload)
+        assert resp.status_code == 201
+        return resp.json()["id"]
+
+    def test_unlinked_application_gets_scored_listing(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        session.add(
+            UserProfile(email="a@b.c", resume_text="python kubernetes engineer")
+        )
+        session.commit()
+        app_id = self._app(
+            client, url="https://jobs.example.com/posting/1", source="linkedin"
+        )
+        monkeypatch.setattr(
+            "app.api.listings.fetch_posting_text", lambda url: self._JD
+        )
+
+        resp = client.post("/api/listings/score")
+        assert resp.status_code == 200
+        assert resp.json()["applications_linked"] >= 1
+
+        session.expire_all()
+        listing = session.exec(
+            select(JobListing).where(JobListing.application_id == app_id)
+        ).first()
+        assert listing is not None
+        assert listing.status == ListingStatus.APPLIED
+        assert listing.source == "linkedin"
+        assert listing.description == self._JD
+        assert listing.match_score is not None
+
+        app = session.get(Application, app_id)
+        assert app.match_score == listing.match_score
+
+    def test_staffing_and_urlless_apps_skipped(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        session.add(UserProfile(email="a@b.c", resume_text="python"))
+        session.commit()
+        self._app(client, kind="staffing", url="https://x/jobs/s1")
+        self._app(client, url=None)
+        monkeypatch.setattr(
+            "app.api.listings.fetch_posting_text", lambda url: self._JD
+        )
+
+        resp = client.post("/api/listings/score")
+        assert resp.json()["applications_linked"] == 0
+        assert session.exec(select(JobListing)).all() == []
+
+    def test_existing_listing_linked_not_duplicated(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        session.add(UserProfile(email="a@b.c", resume_text="python"))
+        existing = JobListing(
+            source="greenhouse",
+            external_id="e9",
+            title="Engineer",
+            company="Acme",
+            url="https://jobs.example.com/posting/2",
+            description=self._JD,
+            status=ListingStatus.NEW,
+        )
+        session.add(existing)
+        session.commit()
+        app_id = self._app(
+            client, url="https://jobs.example.com/posting/2"
+        )
+        monkeypatch.setattr(
+            "app.api.listings.fetch_posting_text", lambda url: self._JD
+        )
+
+        resp = client.post("/api/listings/score")
+        assert resp.json()["applications_linked"] == 0
+
+        session.expire_all()
+        rows = session.exec(
+            select(JobListing).where(
+                JobListing.url == "https://jobs.example.com/posting/2"
+            )
+        ).all()
+        assert len(rows) == 1
+        assert rows[0].application_id == app_id

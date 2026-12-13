@@ -27,6 +27,7 @@ from app.services.jobsources.location import (
     location_ok,
     parse_target_locations,
 )
+from app.services.jobsources.feedback import FeedbackIndex
 from app.services.jobsources.location_llm import llm_location_filter
 from app.services.jobsources.role import (
     RoleFilter,
@@ -209,36 +210,45 @@ def _maybe_score(
     n_docs: int,
     resume_vec: list[float] | None,
     role_kw: RoleFilter | None,
+    missing_skills: list[str] | None = None,
+    feedback_idx: FeedbackIndex | None = None,
 ) -> None:
     """Fill match_score + match_breakdown once a description exists.
 
     Blends semantic cosine (when embeddings are available), IDF keyword
     coverage, and role-domain phrase coverage — no single signal can
-    bury a strong match on its own.
+    bury a strong match on its own. Outcome feedback (similarity to
+    past applied/dismissed listings) adjusts the score when available.
     """
     if not listing.description or listing.match_score is not None:
         return
+    vec = None
+    try:
+        import json
+
+        from app.services.ai.embeddings import embed_texts_cached
+
+        core = core_text(listing.description)
+        vectors, refreshed, keys = embed_texts_cached(
+            [core], [listing.embedding_hash], [listing.embedding]
+        )
+        vec = vectors[0]
+        if 0 in refreshed:
+            listing.embedding = json.dumps(vec)
+            listing.embedding_hash = keys[0]
+            session.add(listing)
+    except Exception:
+        vec = None
     semantic = None
-    if resume_vec is not None:
-        try:
-            import json
+    if resume_vec is not None and vec is not None:
+        from app.services.ai.embeddings import cosine
 
-            from app.services.ai.embeddings import (
-                cosine,
-                embed_texts_cached,
-            )
-
-            core = core_text(listing.description)
-            vectors, refreshed, keys = embed_texts_cached(
-                [core], [listing.embedding_hash], [listing.embedding]
-            )
-            vec = vectors[0]
-            if 0 in refreshed:
-                listing.embedding = json.dumps(vec)
-                listing.embedding_hash = keys[0]
-            semantic = round(100 * cosine(resume_vec, vec), 1)
-        except Exception:
-            semantic = None
+        semantic = round(100 * cosine(resume_vec, vec), 1)
+    feedback = (
+        feedback_idx.similarities(vec, listing.id)
+        if feedback_idx is not None
+        else {}
+    )
     score, breakdown = blended_score(
         listing.description,
         resume_text,
@@ -246,6 +256,8 @@ def _maybe_score(
         n_docs,
         semantic=semantic,
         role_kw=role_kw,
+        missing_skills=missing_skills,
+        feedback=feedback or None,
     )
     if score is not None:
         listing.match_score = score
@@ -276,6 +288,7 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
         return stats
     stats.fetched = len(postings)
     budget = [MAX_DESCRIBE_PER_ORG]
+    feedback_idx = FeedbackIndex.load(session)
     profile = session.exec(select(UserProfile)).first()
     from app.services.resume import clean_resume_text
 
@@ -328,7 +341,8 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
         listing, created = upsert_listing(session, org, adapter.name, posting)
         _maybe_describe(session, org, adapter, posting, listing, created, budget, client)
         _maybe_score(
-            session, listing, resume_text, df, len(descriptions), resume_vec, role_kw
+            session, listing, resume_text, df, len(descriptions), resume_vec,
+            role_kw, profile.missing_skills if profile else None, feedback_idx,
         )
         if created:
             stats.new += 1

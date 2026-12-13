@@ -19,7 +19,7 @@ import re
 from collections import Counter
 
 from app.services.jobsources.jobtext import core_text
-from app.services.jobsources.requirements import hard_gaps
+from app.services.jobsources.requirements import fit_flags
 from app.services.jobsources.role import RoleFilter
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{3,}")
@@ -72,7 +72,11 @@ def significant_terms(text: str | None) -> set[str]:
 # coverage, with per-component breakdown stored in match_breakdown.
 # v5: hard-requirement gate — credential gaps (e.g. "PhD required" for a
 # candidate) cap the blended score; gaps recorded in match_breakdown.
-SCORE_VERSION = 5
+# v6: fit flags replace the cap — degree gaps, confirmed missing skills,
+# and domain mismatch apply a bounded per-flag penalty (nothing is
+# filtered out), satisfied flexibility earns a small bonus, and all
+# signals are recorded in match_breakdown.fit_flags.
+SCORE_VERSION = 6
 
 
 def corpus_df(descriptions: list[str | None]) -> dict[str, int]:
@@ -160,11 +164,25 @@ def domain_coverage(
 # re-ranks the already-obvious.
 BLEND_WEIGHTS = {"semantic": 0.30, "keywords": 0.30, "domain": 0.40}
 
-# A hard credential gap ("PhD required" for a master's-level candidate)
-# means the posting is unattainable as written — term coverage can't see
-# it, so the blended score is capped rather than blended away. The cap
-# keeps the listing visible mid-pack instead of buried or top-ranked.
-HARD_GAP_SCORE_CAP = 50.0
+# Fit flags: each detected stretch signal (degree gap, confirmed missing
+# skill, domain mismatch) applies a bounded penalty so problem postings
+# rank below true fits without being removed from consideration. The
+# floor keeps even heavily-flagged listings visible. Satisfied
+# flexibility — JDs offering credential paths the candidate meets —
+# earns a small bonus. Raw domain coverage below the threshold flags a
+# domain mismatch (0-56 observed on the production corpus).
+FLAG_PENALTY = 8.0
+FLAG_SCORE_FLOOR = 30.0
+FLEXIBILITY_BONUS = 5.0
+DOMAIN_MISMATCH_THRESHOLD = 10.0
+
+# Outcome feedback (services.jobsources.feedback): cosine similarity to
+# past applied/dismissed listings at/above which a signal fires. Near-
+# duplicate postings score ~0.95+; same-role-different-employer ~0.85-0.92.
+FEEDBACK_SIMILARITY_THRESHOLD = 0.92
+# Small bonus for resembling jobs the user actually applied to —
+# validates direction without building a filter bubble.
+FEEDBACK_APPLIED_BONUS = 3.0
 
 # Per-component calibration ranges (raw score → 0-100), measured over the
 # production listing corpus (~245 described postings, Dec 2025). Raw
@@ -194,6 +212,8 @@ def blended_score(
     *,
     semantic: float | None = None,
     role_kw: RoleFilter | None = None,
+    missing_skills: list[str] | None = None,
+    feedback: dict[str, float] | None = None,
 ) -> tuple[float | None, dict]:
     """Blend available components into one 0-100 score + breakdown.
 
@@ -221,12 +241,56 @@ def blended_score(
     breakdown = dict(normalized)
     breakdown["raw"] = dict(present)
     breakdown["weights"] = {k: BLEND_WEIGHTS[k] for k in present}
-    # Hard-requirement gate: credential gaps cap the score and are
-    # recorded so the UI can explain the drop.
-    gaps = hard_gaps(core_text(job_text) or job_text, resume_text)
-    if gaps:
-        breakdown["hard_gaps"] = gaps
+    # Fit-flag adjustment: visible stretch signals apply bounded
+    # penalties, satisfied flexibility earns a bonus — nothing is
+    # filtered, and every signal is recorded for the UI to explain.
+    core = core_text(job_text) or job_text
+    fit = fit_flags(core, resume_text, missing_skills)
+    flags = list(fit["flags"])
+    if (
+        role_kw is not None
+        and present.get("domain") is not None
+        and present["domain"] < DOMAIN_MISMATCH_THRESHOLD
+    ):
+        flags.append(
+            {
+                "code": "domain-mismatch",
+                "label": "Weak overlap with your configured role domains",
+            }
+        )
+    if feedback:
+        breakdown["feedback"] = feedback
+        if feedback.get("dismissed_sim", 0.0) >= FEEDBACK_SIMILARITY_THRESHOLD:
+            flags.append(
+                {
+                    "code": "similar-dismissed",
+                    "label": "Very similar to a job you dismissed",
+                    "delta": -FLAG_PENALTY,
+                    "tone": "warn",
+                }
+            )
+        if feedback.get("applied_sim", 0.0) >= FEEDBACK_SIMILARITY_THRESHOLD:
+            flags.append(
+                {
+                    "code": "similar-applied",
+                    "label": "Very similar to a job you applied to",
+                    "delta": FEEDBACK_APPLIED_BONUS,
+                    "tone": "good",
+                }
+            )
+    # Flags may carry an explicit `delta`; everything else defaults to
+    # the standard penalty.
+    adjustment = round(
+        sum(f.get("delta", -FLAG_PENALTY) for f in flags)
+        + (FLEXIBILITY_BONUS if fit["flexible"] else 0.0),
+        1,
+    )
+    if flags or adjustment:
         breakdown["uncapped_score"] = score
-        score = min(score, HARD_GAP_SCORE_CAP)
+        breakdown["fit_adjustment"] = adjustment
+        breakdown["fit_flags"] = flags
+        score = round(
+            min(100.0, max(FLAG_SCORE_FLOOR, score + adjustment)), 1
+        )
     breakdown["score"] = score
     return score, breakdown

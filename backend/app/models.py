@@ -252,6 +252,13 @@ class UserProfile(SQLModel, table=True):
     llm_providers: Optional[list] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Skills/credentials the user has explicitly confirmed they lack
+    # ("PhD in Physics", "wet-lab experience"). Confirmed per-listing from
+    # match reports; matched against JD requirements windows at scoring
+    # time. JSON list of free-text phrases.
+    missing_skills: Optional[list] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     updated_at: datetime = Field(default_factory=utcnow)
 
     @property
@@ -411,6 +418,7 @@ class ProfileRead(SQLModel):
     resume_filename: Optional[str]
     resume_uploaded_at: Optional[datetime]
     resume_fingerprint: Optional[str]
+    missing_skills: Optional[list[str]] = None
     updated_at: datetime
 
 
@@ -428,6 +436,13 @@ class ProfileUpdate(SQLModel):
     portfolio_url: Optional[str] = None
     salary_expectation: Optional[str] = None
     work_authorization: Optional[str] = None
+    missing_skills: Optional[list[str]] = None
+
+
+class MissingSkillIn(SQLModel):
+    """One user-confirmed missing skill/credential phrase."""
+
+    phrase: str
 
 
 class ResumeRead(SQLModel):

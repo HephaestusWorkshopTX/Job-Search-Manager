@@ -29,6 +29,7 @@ from app.services.ai.analysis import analyze_listing
 from app.services.ai.embeddings import similarity_scores
 from app.services.ai.tailor import apply_tailored_resume, generate_tailored_resume
 from app.services.jobsources.base import JobPosting, make_client
+from app.services.jobsources.feedback import FeedbackIndex
 from app.services.jobsources.fetch_page import fetch_posting_text
 from app.services.jobsources.jobtext import core_text
 from app.services.jobsources.poller import (
@@ -65,24 +66,19 @@ def _stale_running(payload: dict | None) -> bool:
     return age >= _STALE_SECONDS
 
 
-def _semantic_scores(
-    session: Session, listings: list[JobListing], resume_text: str
-) -> list[float] | None:
-    """Cosine similarity of each listing's core text vs the resume.
+def _embed_listings(
+    session: Session, listings: list[JobListing]
+) -> list[list[float]] | None:
+    """Cached embedding vectors for each listing's core text.
 
-    Reuses cached per-listing embeddings when the description is
-    unchanged — paid embedding APIs bill per token, so rescoring must
-    not re-embed identical text. Persists fresh vectors for changed
-    descriptions. Returns None when embeddings are unavailable.
+    Reuses stored vectors when the description is unchanged — paid
+    embedding APIs bill per token, so rescoring must not re-embed
+    identical text. Persists fresh vectors for changed descriptions.
+    Returns None when embeddings are unavailable.
     """
-    from app.services.ai.embeddings import (
-        cosine,
-        embed_texts,
-        embed_texts_cached,
-    )
+    from app.services.ai.embeddings import embed_texts_cached
 
     core_texts = [core_text(l.description) for l in listings]
-    ref_vec = embed_texts([resume_text[:8000]])[0]
     vectors, refreshed, keys = embed_texts_cached(
         core_texts,
         [l.embedding_hash for l in listings],
@@ -93,7 +89,7 @@ def _semantic_scores(
         listing.embedding = json.dumps(vectors[i])
         listing.embedding_hash = keys[i]
         session.add(listing)
-    return [round(100 * cosine(ref_vec, v), 1) for v in vectors]
+    return vectors
 
 # In-memory state for the background description-enrichment job.
 _enrich_state: dict = {"running": False, "done": 0, "total": 0, "errors": 0}
@@ -160,12 +156,85 @@ def score_listings(
             session.expunge_all()
 
 
+# Cap on inline description fetches per rescore — tracked jobs beyond
+# this wait for the enrich worker rather than stalling the request.
+_MAX_APP_DESCRIBE = 20
+
+
+def _ensure_application_listings(session: Session) -> int:
+    """Give every JOB application with a URL a backing JobListing.
+
+    Tracked jobs flow through the same match-score pipeline as
+    discovered listings: an existing listing with the same URL is
+    linked, otherwise a new one is created (status=applied so it stays
+    out of Discover's new feed). Descriptions are fetched best-effort
+    so most app-backed listings are scorable in the same run; the
+    enrich worker picks up any that fail.
+    """
+    apps = session.exec(
+        select(Application).where(Application.kind == ApplicationKind.JOB)
+    ).all()
+    linked_app_ids = {
+        row
+        for row in session.exec(
+            select(JobListing.application_id).where(
+                JobListing.application_id.is_not(None)
+            )
+        ).all()
+    }
+    new_ids: list[int] = []
+    for app in apps:
+        if app.id in linked_app_ids or not app.url:
+            continue
+        listing = session.exec(
+            select(JobListing).where(JobListing.url == app.url)
+        ).first()
+        if listing is not None:
+            if listing.application_id is None:
+                listing.application_id = app.id
+                session.add(listing)
+            continue
+        listing = JobListing(
+            source=app.source.value,
+            title=app.role,
+            company=app.company,
+            url=app.url,
+            location=app.location,
+            status=ListingStatus.APPLIED,
+            application_id=app.id,
+            first_seen_at=app.created_at,
+            last_seen_at=utcnow(),
+        )
+        session.add(listing)
+        session.flush()
+        linked_app_ids.add(app.id)
+        new_ids.append(listing.id)
+    if not new_ids:
+        return 0
+    session.commit()
+    for listing in session.exec(
+        select(JobListing).where(JobListing.id.in_(new_ids))
+    ).all()[:_MAX_APP_DESCRIBE]:
+        try:
+            text = fetch_posting_text(listing.url)
+        except Exception:
+            text = None
+        if text:
+            listing.description = text[:20000]
+            session.add(listing)
+    session.commit()
+    return len(new_ids)
+
+
 def _score_listings(session: Session, *, force: bool) -> dict:
     profile = session.exec(select(UserProfile)).first()
     from app.services.resume import clean_resume_text
 
     resume_text = clean_resume_text(profile.resume_text) if profile else None
     role_kw = parse_role_keywords(profile.role_domains if profile else None)
+    # Tracked jobs get the same pipeline: ensure each application has a
+    # backing listing before computing what needs rescoring.
+    apps_linked = _ensure_application_listings(session)
     # Score everything with a description — filtered rows keep correct
     # scores so a Restore shows the right number.
     listings = session.exec(
@@ -181,18 +250,33 @@ def _score_listings(session: Session, *, force: bool) -> dict:
             "scored": 0,
             "total": len(listings),
             "stale": 0,
+            "applications_linked": apps_linked,
             "method": "cached",
         }
+    vectors = None
+    try:
+        vectors = _embed_listings(session, stale)
+    except Exception as exc:
+        log.warning("embeddings unavailable, keyword+domain only: %s", exc)
     semantic = None
-    if resume_text:
+    if resume_text and vectors is not None:
         try:
-            semantic = _semantic_scores(session, stale, resume_text)
+            from app.services.ai.embeddings import cosine, embed_texts
+
+            ref_vec = embed_texts([resume_text[:8000]])[0]
+            semantic = [round(100 * cosine(ref_vec, v), 1) for v in vectors]
         except Exception as exc:
-            log.warning("semantic scoring unavailable, using keyword: %s", exc)
+            log.warning("resume embedding failed: %s", exc)
             semantic = None
+    feedback_idx = FeedbackIndex.load(session)
     df = corpus_df([l.description for l in stale])
     scored = 0
     for i, listing in enumerate(stale):
+        feedback = (
+            feedback_idx.similarities(vectors[i], listing.id)
+            if vectors is not None
+            else {}
+        )
         score, breakdown = blended_score(
             listing.description,
             resume_text,
@@ -200,6 +284,8 @@ def _score_listings(session: Session, *, force: bool) -> dict:
             len(stale),
             semantic=semantic[i] if semantic is not None else None,
             role_kw=role_kw,
+            missing_skills=profile.missing_skills if profile else None,
+            feedback=feedback or None,
         )
         if score is not None and score != listing.match_score:
             listing.match_score = score
@@ -214,6 +300,7 @@ def _score_listings(session: Session, *, force: bool) -> dict:
         "scored": scored,
         "total": len(listings),
         "stale": len(stale),
+        "applications_linked": apps_linked,
         "method": "blend" if semantic is not None else "blend-keyword",
     }
 
@@ -270,6 +357,7 @@ def _enrich_worker() -> None:
             role_kw = parse_role_keywords(
                 profile.role_domains if profile else None
             )
+            missing_skills = profile.missing_skills if profile else None
             orgs = {o.id: o for o in session.exec(select(TrackedOrg)).all()}
             listings = session.exec(
                 select(JobListing).where(
@@ -299,7 +387,8 @@ def _enrich_worker() -> None:
                                     listing.salary_text = sal.text
                         if text and resume_text:
                             score, breakdown = blended_score(
-                                text, resume_text, df, n_docs, role_kw=role_kw
+                                text, resume_text, df, n_docs, role_kw=role_kw,
+                                missing_skills=missing_skills,
                             )
                             if score is not None:
                                 listing.match_score = score
@@ -331,6 +420,7 @@ def _enrich_worker() -> None:
                             n_docs,
                             semantic=sem,
                             role_kw=role_kw,
+                            missing_skills=missing_skills,
                         )
                         if score is not None:
                             listing.match_score = score

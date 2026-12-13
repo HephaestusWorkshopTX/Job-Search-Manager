@@ -14,6 +14,7 @@ from app.models import (
     LLMProviderEntry,
     LLMSettingsRead,
     LLMSettingsUpdate,
+    MissingSkillIn,
     ProfileRead,
     ProfileUpdate,
     ResumeRead,
@@ -83,10 +84,61 @@ def upsert_profile(
                 if is_excluded_title(listing.title, excluded_kw):
                     listing.status = ListingStatus.FILTERED
                     session.add(listing)
+    if "missing_skills" in data:
+        _mark_scores_stale(session)
     profile.updated_at = utcnow()
     session.commit()
     session.refresh(profile)
     return profile
+
+
+def _mark_scores_stale(session: Session) -> None:
+    """Missing skills change every listing's fit flags — null score_version
+    so the next /score run recomputes all of them."""
+    for listing in session.exec(select(JobListing)).all():
+        listing.score_version = None
+        session.add(listing)
+
+
+@router.post("/missing-skills")
+def add_missing_skill(
+    payload: MissingSkillIn, session: Session = Depends(get_session)
+) -> dict:
+    """Confirm a skill the user lacks — saved to the profile and applied
+    to all future (and stale-marked current) listing scores."""
+    profile = _profile_for_write(session)
+    phrase = " ".join(payload.phrase.split())
+    if len(phrase) < 3:
+        raise HTTPException(status_code=422, detail="phrase too short")
+    skills = [str(s) for s in (profile.missing_skills or [])]
+    if not any(s.strip().lower() == phrase.lower() for s in skills):
+        skills.append(phrase)
+        profile.missing_skills = skills
+        profile.updated_at = utcnow()
+        _mark_scores_stale(session)
+        session.commit()
+        session.refresh(profile)
+    return {"missing_skills": profile.missing_skills or []}
+
+
+@router.delete("/missing-skills")
+def remove_missing_skill(
+    payload: MissingSkillIn, session: Session = Depends(get_session)
+) -> dict:
+    profile = _profile_or_404(session)
+    phrase = payload.phrase.strip().lower()
+    skills = [
+        s
+        for s in (profile.missing_skills or [])
+        if str(s).strip().lower() != phrase
+    ]
+    if len(skills) != len(profile.missing_skills or []):
+        profile.missing_skills = skills or None
+        profile.updated_at = utcnow()
+        _mark_scores_stale(session)
+        session.commit()
+        session.refresh(profile)
+    return {"missing_skills": profile.missing_skills or []}
 
 
 @router.post("/resume", response_model=ProfileRead)

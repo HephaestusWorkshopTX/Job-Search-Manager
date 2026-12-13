@@ -1,11 +1,21 @@
 """Hard-requirement detection: required degree vs resume-inferred level."""
 
+import pytest
+
 from app.services.jobsources.requirements import (
+    degree_assessment,
+    degree_flags,
+    fit_flags,
     hard_gaps,
     required_degree,
     resume_degree_level,
 )
-from app.services.jobsources.scoring import HARD_GAP_SCORE_CAP, blended_score
+from app.services.jobsources.scoring import (
+    FLAG_PENALTY,
+    FLAG_SCORE_FLOOR,
+    FLEXIBILITY_BONUS,
+    blended_score,
+)
 
 
 _CANDIDATE_RESUME = (
@@ -50,6 +60,7 @@ Basic Qualifications
 
 Preferred Qualifications
 - PhD in a related field
+- Experience with generative AI and foundation models
 """
 
 _NO_DEGREE_JD = """
@@ -66,6 +77,30 @@ Analyst
 Minimum Qualifications
 - Master's degree in engineering or related field required
 - 2+ years experience
+"""
+
+_OR_PATH_JD = """
+Data Scientist
+
+Basic Qualifications
+- PhD required, or Master's degree plus 5 years of relevant experience
+- Strong Python and machine learning skills
+"""
+
+_EQUIVALENT_EXPERIENCE_JD = """
+Research Scientist
+
+Minimum Qualifications
+- Doctorate or equivalent experience in a related field
+- 3+ years of lab experience
+"""
+
+_FIELD_LIST_JD = """
+Scientist
+
+Basic Qualifications
+- PhD in Physics, Medical Physics, or a related discipline
+- 2+ years of sequencing experience
 """
 
 
@@ -86,6 +121,15 @@ class TestRequiredDegree:
         assert (
             required_degree("Join us! A PhD is required for this role.") == 3
         )
+
+    def test_or_path_is_not_a_hard_requirement(self) -> None:
+        assert required_degree(_OR_PATH_JD) is None
+
+    def test_equivalent_experience_is_not_a_hard_requirement(self) -> None:
+        assert required_degree(_EQUIVALENT_EXPERIENCE_JD) is None
+
+    def test_field_list_or_does_not_soften_requirement(self) -> None:
+        assert required_degree(_FIELD_LIST_JD) == 3
 
 
 class TestResumeDegreeLevel:
@@ -123,11 +167,91 @@ class TestHardGaps:
     def test_no_requirement_no_gap(self) -> None:
         assert hard_gaps(_NO_DEGREE_JD, _CANDIDATE_RESUME) == []
 
+    def test_or_path_does_not_gap_but_flags_borderline(self) -> None:
+        assert hard_gaps(_OR_PATH_JD, _CANDIDATE_RESUME) == []
+        assert degree_flags(_OR_PATH_JD, _CANDIDATE_RESUME) == [
+            "degree-paths-borderline"
+        ]
 
-class TestBlendedScoreCap:
-    def test_hard_gap_caps_score_and_records_breakdown(self) -> None:
-        # Force all components to their max so the blend would top out —
-        # the credential gap must still pull it down.
+    def test_equivalent_experience_flags_borderline(self) -> None:
+        assert hard_gaps(_EQUIVALENT_EXPERIENCE_JD, _CANDIDATE_RESUME) == []
+        assert degree_flags(_EQUIVALENT_EXPERIENCE_JD, _CANDIDATE_RESUME) == [
+            "degree-paths-borderline"
+        ]
+
+    def test_hard_gap_has_no_borderline_flag(self) -> None:
+        assert degree_flags(_CARIS_STYLE_JD, _CANDIDATE_RESUME) == []
+
+    def test_borderline_resolved_when_held_degree_covers_paths(self) -> None:
+        # Conferred PhD meets every alternative path — nothing to check.
+        assert degree_flags(_OR_PATH_JD, _CONFERRED_PHD_RESUME) == []
+
+
+class TestFitFlags:
+    def test_degree_gap_is_a_flag_not_a_filter(self) -> None:
+        fit = fit_flags(_CARIS_STYLE_JD, _CANDIDATE_RESUME)
+        codes = [f["code"] for f in fit["flags"]]
+        assert "degree-gap" in codes
+        assert fit["flexible"] is False
+
+    def test_or_path_flags_borderline_and_is_flexible(self) -> None:
+        fit = fit_flags(_OR_PATH_JD, _CANDIDATE_RESUME)
+        codes = [f["code"] for f in fit["flags"]]
+        assert codes == ["degree-borderline"]
+        # Master's path is satisfied — earns the flexibility bonus.
+        assert fit["flexible"] is True
+
+    def test_equivalent_experience_is_borderline_not_flexible(self) -> None:
+        fit = fit_flags(_EQUIVALENT_EXPERIENCE_JD, _CANDIDATE_RESUME)
+        codes = [f["code"] for f in fit["flags"]]
+        assert codes == ["degree-borderline"]
+        # "Equivalent experience" can't be verified against a degree —
+        # flagged for review but no flexibility bonus.
+        assert fit["flexible"] is False
+
+    def test_missing_skill_matches_requirements_window(self) -> None:
+        fit = fit_flags(
+            _CARIS_STYLE_JD,
+            _CANDIDATE_RESUME,
+            missing_skills=["molecular sequencing"],
+        )
+        labels = [f["label"] for f in fit["flags"] if f["code"] == "missing-skill"]
+        assert labels == ["molecular sequencing"]
+
+    def test_missing_skill_ignores_preferred_section(self) -> None:
+        # "generative AI and foundation models" appears only under
+        # Preferred Qualifications — outside every requirements window.
+        fit = fit_flags(
+            _PREFERRED_ONLY_JD,
+            _CANDIDATE_RESUME,
+            missing_skills=["generative ai foundation models"],
+        )
+        assert all(f["code"] != "missing-skill" for f in fit["flags"])
+
+    def test_missing_skill_needs_all_terms(self) -> None:
+        fit = fit_flags(
+            _CARIS_STYLE_JD,
+            _CANDIDATE_RESUME,
+            missing_skills=["molecular sequencing cryo electron microscopy"],
+        )
+        assert all(f["code"] != "missing-skill" for f in fit["flags"])
+
+    def test_degree_only_phrase_not_double_flagged(self) -> None:
+        fit = fit_flags(
+            _CARIS_STYLE_JD,
+            _CANDIDATE_RESUME,
+            missing_skills=["PhD"],
+        )
+        assert all(f["code"] != "missing-skill" for f in fit["flags"])
+
+    def test_no_flags_for_clean_fit(self) -> None:
+        fit = fit_flags(_NO_DEGREE_JD, _CANDIDATE_RESUME)
+        assert fit["flags"] == []
+        assert fit["flexible"] is False
+
+
+class TestBlendedScoreFlags:
+    def test_degree_gap_penalizes_but_never_caps_or_removes(self) -> None:
         score, breakdown = blended_score(
             _CARIS_STYLE_JD,
             _CANDIDATE_RESUME,
@@ -135,11 +259,80 @@ class TestBlendedScoreCap:
             role_kw=None,
         )
         assert score is not None
-        assert score <= HARD_GAP_SCORE_CAP
-        assert breakdown["hard_gaps"] == ["degree-phd-required"]
-        assert breakdown["uncapped_score"] > HARD_GAP_SCORE_CAP
+        assert breakdown["uncapped_score"] > score
+        assert breakdown["fit_adjustment"] == -FLAG_PENALTY
+        codes = [f["code"] for f in breakdown["fit_flags"]]
+        assert "degree-gap" in codes
+        # Bounded penalty — nowhere near removal; well above the floor.
+        assert score == pytest.approx(
+            breakdown["uncapped_score"] - FLAG_PENALTY
+        )
 
-    def test_no_gap_leaves_score_uncapped(self) -> None:
+    def test_flexible_path_bonus_offsets_borderline_flag(self) -> None:
+        score, breakdown = blended_score(
+            _OR_PATH_JD,
+            _CANDIDATE_RESUME,
+            semantic=100.0,
+            role_kw=None,
+        )
+        assert score is not None
+        assert breakdown["fit_adjustment"] == round(
+            -FLAG_PENALTY + FLEXIBILITY_BONUS, 1
+        )
+        codes = [f["code"] for f in breakdown["fit_flags"]]
+        assert codes == ["degree-borderline"]
+
+    def test_missing_skill_adds_penalty(self) -> None:
+        _, base = blended_score(
+            _CARIS_STYLE_JD, _CANDIDATE_RESUME, semantic=100.0, role_kw=None
+        )
+        score, breakdown = blended_score(
+            _CARIS_STYLE_JD,
+            _CANDIDATE_RESUME,
+            semantic=100.0,
+            role_kw=None,
+            missing_skills=["molecular sequencing"],
+        )
+        assert score is not None
+        n_flags = len(breakdown["fit_flags"])
+        assert breakdown["fit_adjustment"] == -FLAG_PENALTY * n_flags
+        labels = [f["label"] for f in breakdown["fit_flags"]]
+        assert "molecular sequencing" in labels
+
+    def test_score_floor_bounds_total_penalty(self) -> None:
+        # Requirement lines must sit inside Basic Qualifications — after
+        # the Preferred header they'd be invisible to the matcher.
+        jd = """
+Data Scientist - Innovation
+
+Basic Qualifications
+- PhD in Physics, Medical Physics, Biophysics, Biomedical Engineering, or
+  a closely related discipline
+- 2+ years of experience with molecular sequencing data
+- clinical trials required
+- regulatory affairs required
+- good laboratory practice required
+
+Preferred Qualifications
+- Experience with generative AI
+"""
+        many_skills = [
+            "clinical trials",
+            "regulatory affairs",
+            "good laboratory practice",
+        ]
+        score, breakdown = blended_score(
+            jd,
+            _CANDIDATE_RESUME,
+            semantic=0.0,
+            role_kw=None,
+            missing_skills=many_skills,
+        )
+        assert score is not None
+        assert len(breakdown["fit_flags"]) >= 4  # degree-gap + 3 skills
+        assert score >= FLAG_SCORE_FLOOR
+
+    def test_no_flags_leaves_score_untouched(self) -> None:
         score, breakdown = blended_score(
             _PREFERRED_ONLY_JD,
             _CANDIDATE_RESUME,
@@ -147,5 +340,6 @@ class TestBlendedScoreCap:
             role_kw=None,
         )
         assert score is not None
-        assert "hard_gaps" not in breakdown
+        assert "fit_flags" not in breakdown
+        assert "fit_adjustment" not in breakdown
         assert "uncapped_score" not in breakdown
