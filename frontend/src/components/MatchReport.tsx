@@ -424,24 +424,26 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
               >
                 <div className="flex items-start gap-2">
-                  <div className="flex flex-col items-start gap-1 pt-0.5">
+                  <div className="flex items-baseline gap-1 pt-0.5">
                     <span
-                      title={
-                        confirmedHits.length > 0 || missingHits.length > 0
-                          ? `${req.verdict} — resume-only verdict; your profile marks below override it`
-                          : `${req.verdict} — resume-vs-requirements verdict`
-                      }
+                      title={`${req.verdict} — resume-vs-requirements verdict`}
                       className={`text-2xl leading-none ${
                         VERDICT_GLYPH_STYLES[req.verdict] ?? 'text-neutral-400'
-                      } ${confirmedHits.length > 0 || missingHits.length > 0 ? 'opacity-40' : ''}`}
+                      }`}
                     >
                       {VERDICT_GLYPHS[req.verdict] ?? '•'}
                     </span>
                     {(confirmedHits.length > 0 || missingHits.length > 0) && (
-                      <span className="text-sm leading-none">
+                      <>
+                        <span
+                          className="text-lg leading-none text-neutral-500"
+                          title="Overridden by your profile marks"
+                        >
+                          →
+                        </span>
                         {confirmedHits.length > 0 && (
                           <span
-                            className="text-emerald-400"
+                            className="text-2xl leading-none text-emerald-400"
                             title={`Confirmed on your profile: ${confirmedHits.join(', ')}`}
                           >
                             ✓
@@ -449,13 +451,13 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                         )}
                         {missingHits.length > 0 && (
                           <span
-                            className={`text-red-400 ${confirmedHits.length > 0 ? 'ml-1' : ''}`}
+                            className="text-2xl leading-none text-red-400"
                             title={`Saved as a skill you lack: ${missingHits.join(', ')}`}
                           >
                             ✗
                           </span>
                         )}
-                      </span>
+                      </>
                     )}
                   </div>
                   <div className="min-w-0">
