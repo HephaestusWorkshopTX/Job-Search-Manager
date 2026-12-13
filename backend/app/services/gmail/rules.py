@@ -245,6 +245,51 @@ _NON_JOB_SENDER_DOMAINS = {
     "pinterest.com", "nextdoor.com", "discord.com",
 }
 
+# Org-name evidence for senders on shared ATS/vendor domains — ADP sends
+# "ExampleOrg ECS Career Opportunities <jobs+…@adp.com>" where the domain
+# alone says nothing about the employer. An org matches when every
+# distinctive name token (≥4 chars, non-generic) appears in the sender
+# string; the boost applies only when exactly one watched org matches —
+# precision over recall, same as thread linking. Sender-only: a company
+# name in the subject (" jobs in Dallas") is not sender identity.
+_ORG_NAME_STOPWORDS = {
+    "of", "the", "and", "for", "inc", "llc", "ltd", "corp", "corporation",
+    "company", "co", "group", "holdings", "partners", "associates",
+    "services", "service", "solutions", "systems", "system", "technologies",
+    "technology", "labs", "laboratories", "team", "careers", "career",
+    "jobs", "job", "hr", "talent", "recruiting", "recruitment",
+    "acquisition", "staffing", "global", "international", "federal",
+    "government", "consulting", "university", "college", "institute",
+    "medical", "medicine", "health", "healthcare", "life", "science",
+    "sciences", "center", "centre", "north", "south", "east", "west",
+}
+
+
+def _sender_org_name_match(from_header: str, org_names: Container[str]) -> bool:
+    """True when the sender string identifies exactly one watched org."""
+    squashed = re.sub(r"[^a-z0-9]", "", from_header.lower())
+    text_tokens = {
+        t for t in re.split(r"[^a-z0-9]+", from_header.lower()) if t
+    }
+    hits = 0
+    for name in org_names:
+        distinctive = {
+            t
+            for t in re.split(r"[^a-z0-9]+", name.lower())
+            if len(t) >= 4 and t not in _ORG_NAME_STOPWORDS
+        }
+        if not distinctive:
+            continue
+        if all(
+            t in text_tokens or (len(t) >= 7 and t in squashed)
+            for t in distinctive
+        ):
+            hits += 1
+            if hits > 1:
+                return False
+    return hits == 1
+
+
 # Score threshold for is_job_related/job_score. ATS domains start at 4 so
 # they pass unless a negative pattern hits; generic senders need a
 # subject-level job keyword (3) plus at most one penalty. Scores in
@@ -297,17 +342,22 @@ def job_score(
     is_bulk: bool = False,
     blocked_domains: Container[str] = (),
     blocked_emails: Container[str] = (),
+    watched_org_names: Container[str] = (),
 ) -> int:
     """Heuristic job-relatedness score — higher is more likely job mail.
 
-    Watched-org domains short-circuit to a passing score. Known ATS/board
-    domains get a strong base. Generic senders need subject-level keywords;
-    snippet-only hits, bulk-mail headers, and marketing subject patterns all
-    push the score down. User-blocked senders score 0 (watched orgs still
-    win — explicit watch intent overrides a block).
+    Watched-org domains (or a unique org-name match in the sender string)
+    short-circuit to a passing score. Known ATS/board domains get a strong
+    base. Generic senders need subject-level keywords; snippet-only hits,
+    bulk-mail headers, and marketing subject patterns all push the score
+    down. User-blocked senders score 0 (watched orgs still win — explicit
+    watch intent overrides a block).
     """
     domain = _sender_domain(from_header)
-    watched = bool(domain) and _domain_matches(domain, watched_domains)
+    watched = (bool(domain) and _domain_matches(domain, watched_domains)) or (
+        bool(watched_org_names)
+        and _sender_org_name_match(from_header, watched_org_names)
+    )
     if watched:
         # Watched orgs get a passing score — except lifecycle/marketing
         # subjects, which are drip campaigns, not correspondence. Drop them
@@ -376,11 +426,12 @@ def is_job_related(
     is_bulk: bool = False,
     blocked_domains: Container[str] = (),
     blocked_emails: Container[str] = (),
+    watched_org_names: Container[str] = (),
 ) -> bool:
     """True if the thread is plausibly job-search related (score ≥ threshold)."""
     return job_score(
         from_header, subject, snippet, watched_domains, is_bulk,
-        blocked_domains, blocked_emails,
+        blocked_domains, blocked_emails, watched_org_names,
     ) >= JOB_SCORE_THRESHOLD
 
 

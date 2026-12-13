@@ -165,6 +165,7 @@ def _upsert_thread(
     score = job_score(
         parsed.sender, parsed.subject, parsed.snippet, watched_domains,
         parsed.is_bulk, blocked_domains, blocked_emails,
+        watched_org_names={o.name for o in tracked_orgs},
     )
     kind = classify_mail_kind(
         parsed.sender, parsed.subject, parsed.snippet or "",
@@ -238,29 +239,44 @@ def _upsert_thread(
 
     _upsert_messages(session, thread.id, thread_data.get("messages", []), own_email, stats)
 
-    if thread.application_id is None:
-        # Tracked staffing agencies stay on their staffing entry rather than
-        # auto-creating regular DIRECT job applications on confirmation mail.
-        staffing_org = match_staffing_org(parsed.sender, staffing_orgs)
-        app = (
-            None
-            if staffing_org is not None
-            else ensure_application(session, parsed, applications, tracked_orgs)
-        )
-        if app is not None:
-            thread.application_id = app.id
+    # ATS systems routinely thread several confirmations under one
+    # subject/sender pair (State University sends "Application Confirmation" per
+    # application) — inspecting only the latest message meant earlier
+    # confirmations in the same thread never created apps. Scan every
+    # inbound message oldest→newest so each distinct application is
+    # created; the thread links to the first, extras stay in the pipeline.
+    staffing_org = match_staffing_org(parsed.sender, staffing_orgs)
+    if staffing_org is not None:
+        # Tracked staffing agencies stay on their staffing entry rather
+        # than auto-creating regular DIRECT job applications on
+        # confirmation mail.
+        if thread.application_id is None:
+            thread.application_id = _ensure_staffing_application(
+                session, staffing_org
+            )
             stats.linked += 1
-        else:
+    else:
+        for raw in sorted(
+            thread_data.get("messages", []),
+            key=lambda m: int(m.get("internalDate", 0)),
+        ):
+            app = ensure_application(
+                session,
+                parse_message(raw, own_email),
+                applications,
+                tracked_orgs,
+            )
+            if app is None:
+                continue
+            if thread.application_id is None:
+                thread.application_id = app.id
+                stats.linked += 1
+        if thread.application_id is None:
             linked_id = suggest_application(
                 parsed.sender, parsed.subject, parsed.snippet or "", applications
             )
             if linked_id is not None:
                 thread.application_id = linked_id
-                stats.linked += 1
-            elif staffing_org is not None:
-                thread.application_id = _ensure_staffing_application(
-                    session, staffing_org
-                )
                 stats.linked += 1
 
     # Stage signals ("we are not moving forward", interview invites) apply

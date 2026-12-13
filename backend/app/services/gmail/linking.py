@@ -82,6 +82,14 @@ _INTERVIEW_RE = re.compile(
 # "interest in the X position", "applying for X at Y", "application for X at Y"
 _ROLE_PATTERNS = (
     re.compile(r"interest in (?:the )?(.+?)\s+position\b", re.IGNORECASE),
+    # "applying to the Innovations Engineer." — ATS confirmations often
+    # phrase it this way instead of "applying for". Requires "the": subjects
+    # say "applying to <Company>" with no article, and must not be read
+    # as a role.
+    re.compile(
+        r"applying to the (.+?)(?:\s+position)?(?:\s+at\b|[.,;\n]|$)",
+        re.IGNORECASE,
+    ),
     # "applying for the role of X - R-2026-00123" — dash/req-id terminates.
     re.compile(
         r"applying for (?:the )?(?:role|position|job) of (.+?)"
@@ -116,6 +124,13 @@ _REQ_ID_RE = re.compile(
 # "position at X", "role at X" — X ends at punctuation, "and", "for", a
 # capitalized "in <place>", or end of text.
 _COMPANY_PATTERNS = (
+    # Signature line: "Northstar Imaging Group Hiring Team" —
+    # ATS mail often names the employer only in the signature, and the
+    # sender domain is a shared ATS vendor.
+    re.compile(
+        r"(?m)^[ \t>*-]*([A-Z][A-Za-z0-9&.'’\-]*"
+        r"(?:[ \t]+[A-Za-z0-9&.'’\-]+){0,8}?)[ \t]+Hiring[ \t]+Team\b"
+    ),
     re.compile(
         r"(?:position|role|job) at (?:the )?(.+?)"
         r"(?:[.,;]|\s+and\s+|\s+for\s+|\s+in\s+(?=[A-Z])|$)",
@@ -125,6 +140,15 @@ _COMPANY_PATTERNS = (
         r"applying for .+? at (?:the )?(.+?)(?:[.,;]|\s+and\s+|$)",
         re.IGNORECASE,
     ),
+)
+
+# Confirmation phrasing also appears in marketing, cancellation, and
+# "employment update" blast mail — those must never create/link apps.
+_NON_APPLICATION_RE = re.compile(
+    r"has been (?:cancelled|canceled)|position has been filled|"
+    r"no longer (?:be )?seeking|career cent(?:er|re)|remove me|"
+    r"unsubscribe|job alerts?|employment update",
+    re.IGNORECASE,
 )
 
 _GENERIC_SUBJECT_RE = re.compile(
@@ -149,6 +173,8 @@ def detect_stage_signal(text: str) -> ApplicationStage | None:
         return ApplicationStage.REJECTED
     if _INTERVIEW_RE.search(text):
         return ApplicationStage.INTERVIEW
+    if _CONFIRMATION_RE.search(text):
+        return ApplicationStage.APPLIED
     return None
 
 
@@ -178,6 +204,11 @@ def apply_stage_signal(app: Application, text: str) -> bool:
     if signal == ApplicationStage.INTERVIEW and app.stage in _INTERVIEW_ADVANCE_FROM:
         app.stage = ApplicationStage.INTERVIEW
         return True
+    # Confirmation mail means the application exists — advance SAVED only;
+    # later stages are already past applied, terminal stages stay terminal.
+    if signal == ApplicationStage.APPLIED and app.stage == ApplicationStage.SAVED:
+        app.stage = ApplicationStage.APPLIED
+        return True
     return False
 
 _COMPANY_STOPWORDS = {"our company", "the company", "a company", "your company"}
@@ -195,10 +226,19 @@ def _clean_field(value: str, limit: int = 120) -> str:
     return value[:limit].strip()
 
 
+_ENTITY_SUFFIX_RE = re.compile(
+    r"\b(?:llc|inc|corp(?:oration)?|ltd|co)\.?\s*$", re.IGNORECASE
+)
+
+
 def _usable_role(value: str) -> str | None:
     role = _clean_field(re.sub(r"^(?:the|a|an)\s+", "", value, flags=re.I))
     role = _REQ_ID_RE.sub("", role).strip(" -–—|,.;:")
     if len(role) < 3:
+        return None
+    # "applying to Meridian Associates LLC" captures the employer, not a
+    # title — entity suffixes mean this isn't a role.
+    if _ENTITY_SUFFIX_RE.search(role):
         return None
     first = role.lower().split()[0]
     if first in _ROLE_LEADING_STOPWORDS or role.lower() in _ROLE_LEADING_STOPWORDS:
@@ -245,7 +285,7 @@ def _extract_role(subject: str, snippet: str) -> str | None:
             left = subj.split(sep, 1)[0].strip()
             return left if len(left) >= 3 else None
     if len(subj.split()) >= 2:
-        return subj
+        return _usable_role(subj)
     return None
 
 
@@ -297,6 +337,14 @@ _DISPLAY_TRAILING_RE = re.compile(
 )
 
 
+# Generic words that remain after ATS tokens are stripped — never a company.
+_DISPLAY_GENERIC = {
+    "opportunities", "opportunity", "talent", "acquisition", "management",
+    "careers", "career", "jobs", "job", "hiring", "team", "notifications",
+    "alerts", "recruiting", "recruitment", "staffing", "hr", "resources",
+}
+
+
 def _display_company(from_header: str) -> str | None:
     """Employer name from the sender's display name.
 
@@ -316,6 +364,10 @@ def _display_company(from_header: str) -> str | None:
         if name == prev:
             break
     name = re.sub(r"\s+", " ", name).strip(" -–—,.")
+    # ATS stripping can reduce a display name to a bare generic word
+    # ("Career Opportunities" → "Opportunities") — not an employer.
+    if name.lower() in _DISPLAY_GENERIC:
+        return None
     if len(name) < 3 or not re.search(r"[a-zA-Z]", name):
         return None
     if _ATS_NAME_RE.fullmatch(name):
@@ -421,6 +473,8 @@ def ensure_application(
         return None
     extract_text = message_text(parsed)
     if not _CONFIRMATION_RE.search(extract_text):
+        return None
+    if _NON_APPLICATION_RE.search(extract_text):
         return None
 
     role = _extract_role(parsed.subject or "", extract_text)

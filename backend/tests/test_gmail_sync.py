@@ -456,6 +456,120 @@ def test_sync_rejection_updates_existing_application(session: Session) -> None:
     assert app.stage == ApplicationStage.REJECTED
 
 
+def test_sync_confirmation_advances_saved_to_applied(session: Session) -> None:
+    """A confirmation notice matching an existing SAVED application must
+    move it to APPLIED — the app was saved from a listing but the user
+    did apply, and the mail is the proof."""
+    app = Application(
+        company="Meridian Associates",
+        role="Senior Scientist / Engineer: Advanced Physical, "
+        "Computational & Imaging Systems",
+        source=JobSource.DIRECT,
+        stage=ApplicationStage.SAVED,
+    )
+    session.add(app)
+    session.commit()
+
+    thread = _thread(
+        "tc",
+        _gmail_message(
+            "mc", "tc",
+            "Meridian Associates <no-reply@ats.rippling.com>",
+            "Thank you for applying to Meridian Associates LLC",
+            "Dear Alex, Thank you for applying for the Senior "
+            "Scientist / Engineer: Advanced Physical, Computational & "
+            "Imaging Systems position. We have received your application.",
+        ),
+    )
+    client = FakeGmailClient(["mc"], {"tc": thread})
+    run_sync(session, client=client)
+
+    session.refresh(app)
+    assert app.stage == ApplicationStage.APPLIED
+
+
+def test_sync_cancelled_position_notice_does_not_create_application(
+    session: Session,
+) -> None:
+    """'Position has been cancelled' mail thanks the candidate for their
+    interest — confirmation phrasing alone must not create an app."""
+    thread = _thread(
+        "tn",
+        _gmail_message(
+            "mn", "tn", "Apex Talent Acquisition <do-not-reply@candidatecare.com>",
+            "APX -3088-UI/UX Developer has been cancelled",
+            "Dear Alex: We wanted to update you on the status of the "
+            "UI/UX Developer position that you applied for. We have "
+            "cancelled the position and will no longer be seeking "
+            "candidates to fill it. Thank you for your interest in "
+            "employment at Apex Federal, LLC.",
+        ),
+    )
+    client = FakeGmailClient(["mn"], {"tn": thread})
+    run_sync(session, client=client)
+
+    assert session.exec(select(Application)).all() == []
+
+
+def test_sync_marketing_career_blast_does_not_create_application(
+    session: Session,
+) -> None:
+    """Generic 'A career opportunity with' marketing mail must not create
+    an app under a stripped-generic company name like 'Opportunities'."""
+    thread = _thread(
+        "tm",
+        _gmail_message(
+            "mm", "tm", "Career Opportunities <do-not-reply@candidatecare.com>",
+            "A career opportunity with",
+            "Dear Alex: Apex Federal, LLC is currently hiring and we "
+            "would like to invite you to visit our career center to view "
+            "our open employment opportunities. Thank you for your "
+            "interest in employment.",
+        ),
+    )
+    client = FakeGmailClient(["mm"], {"tm": thread})
+    run_sync(session, client=client)
+
+    assert session.exec(select(Application)).all() == []
+
+
+def test_sync_confirmation_links_via_signature_company(
+    session: Session,
+) -> None:
+    """ATS mail that names the employer only in a 'X Hiring Team' signature
+    and says 'applying to the ROLE' must link to the existing app instead
+    of creating a duplicate under the ATS display name."""
+    app = Application(
+        company="Northstar Imaging Group",
+        role="Innovations Engineer",
+        source=JobSource.DIRECT,
+        stage=ApplicationStage.SAVED,
+    )
+    session.add(app)
+    session.commit()
+
+    thread = _thread(
+        "tsig",
+        _gmail_message(
+            "msig", "tsig",
+            "Northstar HR Dept via ClearCompany Talent Management "
+            "<northstar.hr.dept@msg.clrco.com>",
+            "Application Complete",
+            "Hello Alex, Thank you for applying to the Innovations "
+            "Engineer. We are currently reviewing applications.\r\n"
+            "\r\nNorthstar Imaging Group Hiring Team",
+        ),
+    )
+    client = FakeGmailClient(["msig"], {"tsig": thread})
+    run_sync(session, client=client)
+
+    apps = session.exec(select(Application)).all()
+    assert len(apps) == 1
+    assert apps[0].id == app.id
+    session.refresh(app)
+    assert app.stage == ApplicationStage.APPLIED
+
+
 def test_sync_workday_ats_vendor_domain_creates_application(session: Session) -> None:
     """ATS mail from a shared vendor domain (optima@myworkday.com) resolves
     the employer from the sender display name, extracts the role from
@@ -539,3 +653,46 @@ def test_sync_confirmation_dedupes_existing_application(session: Session) -> Non
     assert len(session.exec(select(Application)).all()) == 1
     stored = session.exec(select(Thread)).one()
     assert stored.application_id == app.id
+
+
+def test_sync_threaded_confirmations_create_separate_applications(
+    session: Session,
+) -> None:
+    """State University sends one "Application Confirmation" per application and
+    Gmail threads them together — every inbound message must be scanned,
+    not just the latest, or earlier confirmations never create apps."""
+    session.add(TrackedOrg(name="State University", domain="stateu.example.edu"))
+    session.commit()
+
+    thread = _thread(
+        "tu",
+        _gmail_message(
+            "mu1", "tu", "jobs@stateu.example.edu", "Application Confirmation",
+            "Dear Alex Rivera, Thank you for submitting your application "
+            "for Academic Support Specialist – JSOM Undergraduate Student "
+            "Services. Your application id is APP-000101.",
+            internal_date_ms=1730000000000,
+        ),
+        _gmail_message(
+            "mu2", "tu", "jobs@stateu.example.edu", "Application Confirmation",
+            "Dear Alex Rivera, Thank you for submitting your application "
+            "for Academic Project Manager. Your application id is "
+            "APP-000102.",
+            internal_date_ms=1730000100000,
+        ),
+    )
+    client = FakeGmailClient(["mu1", "mu2"], {"tu": thread})
+    stats = run_sync(session, client=client)
+
+    apps = session.exec(select(Application)).all()
+    assert len(apps) == 2
+    roles = {a.role for a in apps}
+    assert any("Academic Support Specialist" in r for r in roles)
+    assert any("Academic Project Manager" in r for r in roles)
+    assert all(a.company == "State University" for a in apps)
+    # The thread links to the first (oldest) confirmation's app.
+    stored = session.exec(select(Thread)).one()
+    assert stored.application_id is not None
+    linked = session.get(Application, stored.application_id)
+    assert "Academic Support Specialist" in linked.role
+    assert stats.messages_new == 2
