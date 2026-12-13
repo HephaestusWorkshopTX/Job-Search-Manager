@@ -16,7 +16,7 @@ preserved under `archive/legacy-cli/` for reference only.
 
 ## Layout
 
-```
+```text
 backend/app/
   main.py            FastAPI app, lifespan init_db, /api routers, SPA static mount
   db.py              engine/session (DATABASE_URL), init_db
@@ -124,7 +124,8 @@ artifact), no auto-submit.
 - **EXTERNAL**: `CADDY_STYLE=EXTERNAL` in `.env`; requires
   `docker-files/infrastructure` running on `media-network` plus a `:3020`
   route in its Caddyfile:
-  ```
+
+  ```caddy
   :3020 {
       reverse_proxy jobsearch-manager:3020
       encode gzip

@@ -58,4 +58,7 @@ extend it.
 
 ## Agent rules
 
-Project rules live in `.agents/rules/` (canonical) with symlinks in `.devin/rules/`, `.cursor/rules/`, and `.cline/rules/` — edit only `.agents/rules/`. Workspace-global rules are in the parent `Projects/.agents/rules/`.
+Project rules live in `.agents/rules/` (canonical) with symlinks in
+`.devin/rules/`, `.cursor/rules/`, and `.cline/rules/` — edit only
+`.agents/rules/`. Workspace-global rules are in the parent
+`Projects/.agents/rules/`.

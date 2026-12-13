@@ -1,8 +1,9 @@
 # Job Search Manager
 
 Self-hosted job-search tracker: a web UI for managing applications, a unified
-inbox (Gmail + board alerts), scraped job listings, and AI-assisted materials
-(cover letters, company briefs, interview prep).
+inbox (Gmail + board alerts), scraped job listings, and LLM-assisted matching —
+resume-vs-requirements analysis, tailored resume generation, and role/location
+filtering of discovered postings.
 
 Rebuilt from scratch — the original Python CLI is preserved under
 [`archive/legacy-cli/`](archive/legacy-cli/). See [PLAN.md](PLAN.md) for
@@ -74,8 +75,8 @@ cd frontend && npm run build   # includes tsc typecheck
 | Path | Purpose |
 | --- | --- |
 | `backend/app/` | API + models + DB |
-| `frontend/src/` | React SPA (Dashboard, Pipeline, Inbox, Jobs) |
-| `prompts/` | LLM prompt library for planned AI features |
+| `frontend/src/` | React SPA (Dashboard, Pipeline, Inbox, Jobs, Profile, Settings) |
+| `prompts/` | LLM prompt templates — match analysis, tailoring, role/location filters (more staged) |
 | `caddy/` | Bundled-Caddy Caddyfile |
 | `archive/legacy-cli/` | Original Python scraper CLI (reference only) |
 
