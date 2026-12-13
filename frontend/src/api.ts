@@ -178,6 +178,8 @@ export const api = {
     request<JobListing>(`/listings/${id}/dismiss`, { method: 'POST' }),
   restoreListing: (id: number) =>
     request<JobListing>(`/listings/${id}/restore`, { method: 'POST' }),
+  unsaveListing: (id: number) =>
+    request<JobListing>(`/listings/${id}/unsave`, { method: 'POST' }),
 
   getProfile: () => request<UserProfile | null>('/profile'),
   saveProfile: (input: Partial<Omit<UserProfile, 'id' | 'updated_at'>>) =>

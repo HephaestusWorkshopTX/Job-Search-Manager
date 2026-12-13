@@ -587,6 +587,39 @@ def save_listing(
     return application
 
 
+@router.post("/{listing_id}/unsave", response_model=JobListingRead)
+def unsave_listing(
+    listing_id: int, session: Session = Depends(get_session)
+) -> JobListing:
+    """Remove a saved listing from the pipeline.
+
+    Only allowed while the linked application is still at stage ``saved`` —
+    once it has progressed (applied, interviewing, …) the pipeline entry is
+    real history and must be managed from the Tracked board instead. The
+    listing returns to the new pile.
+    """
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.status != ListingStatus.SAVED or listing.application_id is None:
+        raise HTTPException(status_code=409, detail="listing is not in the pipeline")
+    application = session.get(Application, listing.application_id)
+    if application is not None and application.stage != ApplicationStage.SAVED:
+        raise HTTPException(
+            status_code=409,
+            detail="application has progressed — manage it from the pipeline",
+        )
+    if application is not None:
+        session.delete(application)
+    listing.application_id = None
+    listing.status = ListingStatus.NEW
+    listing.last_seen_at = utcnow()
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    return listing
+
+
 @router.post("/{listing_id}/restore", response_model=JobListingRead)
 def restore_listing(
     listing_id: int, session: Session = Depends(get_session)

@@ -498,3 +498,54 @@ class TestTrackedJobScoring:
         ).all()
         assert len(rows) == 1
         assert rows[0].application_id == app_id
+
+
+class TestUnsave:
+    def _listing(self, session: Session) -> JobListing:
+        listing = JobListing(
+            source="greenhouse",
+            external_id="u1",
+            title="Engineer",
+            company="Acme",
+            url="https://x/jobs/u1",
+            description="python job",
+            status=ListingStatus.NEW,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return listing
+
+    def test_unsave_returns_listing_to_new_and_deletes_app(
+        self, client, session: Session
+    ) -> None:
+        listing = self._listing(session)
+        app_id = client.post(f"/api/listings/{listing.id}/save").json()["id"]
+
+        resp = client.post(f"/api/listings/{listing.id}/unsave")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "new"
+        session.expire_all()
+        assert session.get(JobListing, listing.id).application_id is None
+        assert client.get(f"/api/applications/{app_id}").status_code == 404
+
+    def test_unsave_rejects_progressed_application(
+        self, client, session: Session
+    ) -> None:
+        listing = self._listing(session)
+        app_id = client.post(f"/api/listings/{listing.id}/save").json()["id"]
+        client.patch(f"/api/applications/{app_id}", json={"stage": "applied"})
+
+        resp = client.post(f"/api/listings/{listing.id}/unsave")
+        assert resp.status_code == 409
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.application_id == app_id
+        assert row.status == ListingStatus.SAVED
+        assert client.get(f"/api/applications/{app_id}").status_code == 200
+
+    def test_unsave_rejects_non_saved_listing(
+        self, client, session: Session
+    ) -> None:
+        listing = self._listing(session)
+        assert client.post(f"/api/listings/{listing.id}/unsave").status_code == 409

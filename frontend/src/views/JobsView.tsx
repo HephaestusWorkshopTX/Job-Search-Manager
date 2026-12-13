@@ -123,7 +123,10 @@ export function JobsView() {
     }
   }
 
-  const act = async (id: number, action: 'save' | 'dismiss' | 'restore') => {
+  const act = async (
+    id: number,
+    action: 'save' | 'dismiss' | 'restore' | 'unsave',
+  ) => {
     setPendingId(id)
     setError(null)
     setNotice(null)
@@ -134,6 +137,9 @@ export function JobsView() {
       } else if (action === 'dismiss') {
         await api.dismissListing(id)
         setNotice('Dismissed')
+      } else if (action === 'unsave') {
+        await api.unsaveListing(id)
+        setNotice('Removed from pipeline')
       } else {
         await api.restoreListing(id)
         setNotice('Restored to new listings')
@@ -236,6 +242,7 @@ export function JobsView() {
             onSave={() => void act(listing.id, 'save')}
             onDismiss={() => void act(listing.id, 'dismiss')}
             onRestore={() => void act(listing.id, 'restore')}
+            onUnsave={() => void act(listing.id, 'unsave')}
             onDetails={() => setDetail(listing)}
           />
         ))}
@@ -258,6 +265,7 @@ function ListingRow({
   onSave,
   onDismiss,
   onRestore,
+  onUnsave,
   onDetails,
 }: {
   listing: JobListing
@@ -265,6 +273,7 @@ function ListingRow({
   onSave: () => void
   onDismiss: () => void
   onRestore: () => void
+  onUnsave: () => void
   onDetails: () => void
 }) {
   return (
@@ -315,11 +324,24 @@ function ListingRow({
           Details
         </button>
         <button
-          onClick={onSave}
-          disabled={pending || listing.status === 'saved'}
-          className="rounded-lg bg-emerald-700 px-3 py-1 text-xs font-medium hover:bg-emerald-600 disabled:opacity-50"
+          onClick={listing.status === 'saved' ? onUnsave : onSave}
+          disabled={pending}
+          title={
+            listing.status === 'saved'
+              ? 'In pipeline — click to remove'
+              : 'Save to pipeline'
+          }
+          className={`rounded-lg px-3 py-1 text-xs font-medium disabled:opacity-50 ${
+            listing.status === 'saved'
+              ? 'border border-emerald-800 text-emerald-400 hover:bg-emerald-950'
+              : 'bg-emerald-700 hover:bg-emerald-600'
+          }`}
         >
-          {listing.status === 'saved' ? 'In pipeline ✓' : 'Save to pipeline'}
+          {listing.status === 'saved'
+            ? pending
+              ? 'Removing…'
+              : 'In pipeline ✓'
+            : 'Save to pipeline'}
         </button>
         {listing.status === 'new' && (
           <button
