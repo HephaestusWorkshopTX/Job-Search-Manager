@@ -95,6 +95,39 @@ class TestApplyFixes:
         assert drifted.runs[0].font.size is None
         assert drifted.runs[0].font.color.rgb is None
 
+    def test_all_default_dominant_uses_clear_fix_and_converges(
+        self, tmp_path
+    ) -> None:
+        """Regression: dominant body runs carrying only explicit
+        non-bold produce an all-None format signature — the fix must be
+        clear_run_format, and applying it must converge (no finding on
+        re-analysis)."""
+        doc = Document()
+        doc.add_paragraph("Name")
+        doc.add_paragraph("EXPERIENCE", style="Heading 1")
+        for _ in range(3):
+            p = doc.add_paragraph("Body line")
+            for run in p.runs:
+                run.font.bold = False  # w:b val=0 -> signature tuple
+        drift = doc.add_paragraph("Odd line")
+        drift.runs[0].font.size = Pt(14)
+        path = tmp_path / "cv.docx"
+        doc.save(path)
+
+        findings = resume_format.analyze_docx(path)
+        body = [f for f in findings if f["id"] == "body-format"]
+        assert body and body[0]["fix"]["type"] == "clear_run_format"
+
+        data, _ = resume_format.apply_fixes(path, ["body-format"])
+        out_path = tmp_path / "fixed.docx"
+        Document(__import__("io").BytesIO(data)).save(out_path)
+        remaining = [
+            f
+            for f in resume_format.analyze_docx(out_path)
+            if f["id"] == "body-format"
+        ]
+        assert remaining == []
+
     def test_unknown_fix_ids_apply_nothing(self, resume_dir) -> None:
         data, applied = resume_format.apply_fixes(
             resume_dir / "cv.docx", ["bogus"]

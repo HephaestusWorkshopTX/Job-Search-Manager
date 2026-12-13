@@ -174,9 +174,15 @@ def analyze_docx(path: Path) -> list[dict]:
         ]
         if not outliers:
             return findings
-        if dominant_sig is None:
-            # Most body text inherits its style; the outliers carry
-            # explicit overrides — the fix is to strip them.
+        size, name, color, _bold = dominant_sig or (None, None, None, None)
+        if dominant_sig is None or (
+            size is None and name is None and color is None
+        ):
+            # Dominant body text is effectively default — the outliers
+            # carry explicit overrides, so the fix is to strip them.
+            # (An all-None signature still arrives as a tuple when runs
+            # carry e.g. explicit non-bold; set_run_format with null
+            # fields would be a no-op that never converges.)
             findings.append({
                 "id": "body-format",
                 "role": "body",
@@ -198,7 +204,6 @@ def analyze_docx(path: Path) -> list[dict]:
                 },
             })
             return findings
-        size, name, color, _bold = dominant_sig
         desc = ", ".join(
             x for x in (
                 f"{size}pt" if size else None,
@@ -293,6 +298,10 @@ def apply_fixes(path: Path, fix_ids: list[str]) -> tuple[bytes, int]:
             elif ftype == "convert_bullets":
                 _convert_bullet(doc, index, fix["style"])
             elif ftype == "set_run_format":
+                # Clear first so fields absent from the spec can't
+                # survive as residual drift — the paragraph must end
+                # with exactly the dominant direct formatting.
+                _clear_run_format(doc, index)
                 _set_run_format(doc, index, fix)
             elif ftype == "clear_run_format":
                 _clear_run_format(doc, index)
