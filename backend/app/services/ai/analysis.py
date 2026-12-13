@@ -202,7 +202,10 @@ def _llm_analysis(
 # number is stable and explainable — the LLM's own fit_score is kept
 # alongside as llm_fit_score but never drives the displayed score.
 # Weights: must-haves count 3x nice-to-haves/responsibilities; matched
-# counts full, partial half, missing zero.
+# counts full, partial half, missing zero — except a partial verdict on
+# a *responsibility*, which counts full: duties are what the job IS,
+# not qualifications you must hold, and "partial" there mostly measures
+# how verbatim your resume mirrors the duty statement, not a real gap.
 _KIND_WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0, "responsibility": 1.0}
 _VERDICT_VALUES = {"matched": 1.0, "partial": 0.5, "missing": 0.0}
 
@@ -219,7 +222,10 @@ def report_score(requirements: list[dict[str, Any]]) -> int | None:
         value = _VERDICT_VALUES.get(req.get("verdict"))
         if value is None:
             continue
-        weight = _KIND_WEIGHTS.get(req.get("kind"), 1.0)
+        kind = req.get("kind")
+        weight = _KIND_WEIGHTS.get(kind, 1.0)
+        if kind == "responsibility" and req.get("verdict") == "partial":
+            value = 1.0
         earned += weight * value
         possible += weight
     if possible <= 0:

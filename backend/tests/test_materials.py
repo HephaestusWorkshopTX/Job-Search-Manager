@@ -105,3 +105,18 @@ class TestReportScore:
         assert report_score([{"kind": "must_have", "verdict": "matched"}]) == 100
         assert report_score([]) is None
         assert report_score([{"kind": "must_have"}]) is None
+
+    def test_responsibility_partial_counts_full(self) -> None:
+        from app.services.ai.analysis import report_score
+
+        # Duties aren't qualifications: partial evidence of a responsibility
+        # shouldn't drag the score; missing still does.
+        assert (
+            report_score([{"kind": "responsibility", "verdict": "partial"}]) == 100
+        )
+        assert (
+            report_score([{"kind": "responsibility", "verdict": "missing"}]) == 0
+        )
+        assert (
+            report_score([{"kind": "nice_to_have", "verdict": "partial"}]) == 50
+        )
