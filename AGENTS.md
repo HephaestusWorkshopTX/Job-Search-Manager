@@ -20,8 +20,14 @@ extend it.
 - Frontend dev: `cd frontend && npm run dev` (:5173, proxies `/api` → :8000)
 - Frontend build/typecheck: `cd frontend && npm run build`
 - Frontend lint: `cd frontend && npm run lint`
-- Deploy: `./deploy.sh` (`CADDY_STYLE` in `.env`); pass-through compose args
-  (`./deploy.sh ps`, `./deploy.sh logs -f jobsearch`)
+- Deploy: `git push deploy origin/main:refs/heads/main` — bare repo at
+  `user@deploy-host.example:/srv/git/jobsearch-manager.git` with a
+  post-receive hook that resets the live checkout and runs `./deploy.sh`
+  (see workspace `.agents/workflows/self-hosted-deploy.md`). SSH alias for
+  the host is `deploy-host` (user `deploy-user`) — the tailnet FQDN has no
+  User directive and will auth as the wrong user. Manual fallback:
+  `ssh deploy-host 'cd /srv/docker/JobSearchManager
+  && git pull && ./deploy.sh'`
 
 ## Testing
 
