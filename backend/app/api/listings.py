@@ -243,7 +243,12 @@ def _score_listings(session: Session, *, force: bool) -> dict:
     stale = [
         l
         for l in listings
-        if force or l.match_score is None or l.score_version != SCORE_VERSION
+        if force
+        or l.match_score is None
+        or l.score_version != SCORE_VERSION
+        # Enrich-added listings can land scored-but-unembedded; keep them
+        # stale until a vector exists so semantic/feedback signals apply.
+        or l.embedding is None
     ]
     if not stale:
         return {

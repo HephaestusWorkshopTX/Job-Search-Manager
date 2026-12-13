@@ -549,3 +549,31 @@ class TestUnsave:
     ) -> None:
         listing = self._listing(session)
         assert client.post(f"/api/listings/{listing.id}/unsave").status_code == 409
+
+
+class TestEmbeddingStaleness:
+    def test_scored_but_unembedded_listing_is_stale(
+        self, client, session: Session
+    ) -> None:
+        """Enrich can score a listing before its embedding exists; it must
+        stay stale so a later rescore applies semantic + feedback signals."""
+        from app.services.jobsources.scoring import SCORE_VERSION
+
+        session.add(UserProfile(email="a@b.c", resume_text="python engineer"))
+        listing = JobListing(
+            source="linkedin",
+            external_id="e1",
+            title="Engineer",
+            company="Acme",
+            url="https://x/jobs/e1",
+            description="python engineer role",
+            status=ListingStatus.APPLIED,
+            match_score=50.0,
+            score_version=SCORE_VERSION,
+        )
+        session.add(listing)
+        session.commit()
+
+        resp = client.post("/api/listings/score")
+        assert resp.status_code == 200
+        assert resp.json()["scored"] >= 1
