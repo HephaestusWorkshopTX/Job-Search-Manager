@@ -411,24 +411,32 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
               >
                 <div className="flex items-start gap-2">
-                  <Chip
-                    label={req.verdict}
-                    className={VERDICT_STYLES[req.verdict] ?? VERDICT_STYLES.missing}
-                  />
-                  {confirmedHits.length > 0 && (
+                  <div className="flex flex-col items-start gap-1">
                     <Chip
-                      label="✓ have"
-                      className="bg-sky-950 text-sky-300"
-                      title={`Confirmed on your profile: ${confirmedHits.join(', ')}`}
+                      label={req.verdict}
+                      className={VERDICT_STYLES[req.verdict] ?? VERDICT_STYLES.missing}
                     />
-                  )}
-                  {missingHits.length > 0 && (
-                    <Chip
-                      label="known gap"
-                      className="bg-amber-950 text-amber-300"
-                      title={`Saved as a skill you lack: ${missingHits.join(', ')}`}
-                    />
-                  )}
+                    {(confirmedHits.length > 0 || missingHits.length > 0) && (
+                      <span className="text-sm leading-none">
+                        {confirmedHits.length > 0 && (
+                          <span
+                            className="text-emerald-400"
+                            title={`Confirmed on your profile: ${confirmedHits.join(', ')}`}
+                          >
+                            ✓
+                          </span>
+                        )}
+                        {missingHits.length > 0 && (
+                          <span
+                            className={`text-red-400 ${confirmedHits.length > 0 ? 'ml-1' : ''}`}
+                            title={`Saved as a skill you lack: ${missingHits.join(', ')}`}
+                          >
+                            ✗
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
                   <div className="min-w-0">
                     <p className="text-sm">{req.text}</p>
                     <p className="text-xs text-neutral-500">{req.category}</p>

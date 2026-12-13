@@ -37,6 +37,18 @@ describe('skillMatchesRequirement', () => {
   it('handles edge punctuation on the saved phrase', () => {
     expect(skillMatchesRequirement('C++ systems work', '(C++)')).toBe(true)
   })
+
+  it('matches aliases and morphological variants', () => {
+    expect(skillMatchesRequirement('Kubernetes experience required', 'k8s')).toBe(true)
+    expect(skillMatchesRequirement('Must be a US citizen', 'US citizenship')).toBe(true)
+    expect(skillMatchesRequirement('JavaScript/TypeScript required', 'JS')).toBe(true)
+  })
+
+  it('does not let short tokens prefix-match into longer words', () => {
+    // "data" must not claim "database"; "post" must not claim "postgres".
+    expect(skillMatchesRequirement('Database administration', 'data')).toBe(false)
+    expect(skillMatchesRequirement('PostgreSQL required', 'post')).toBe(false)
+  })
 })
 
 describe('matchingSkills', () => {
