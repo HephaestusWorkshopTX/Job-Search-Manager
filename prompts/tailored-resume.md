@@ -16,7 +16,13 @@ Approved gap-targeted changes — apply every one of these:
 Approved structural changes — apply every one of these:
 {approved_structural}
 
+Style references — past resumes I actually sent. Use them to match my
+voice and phrasing beyond what the master resume shows; do not copy
+content that does not apply:
+{style_references}
+
 Rules:
+
 - Truthful: reorder, reword, and emphasize existing experience only —
   never invent skills, employers, titles, dates, metrics, or credentials.
 - Keep my real name and contact info from the resume header unchanged —
@@ -29,7 +35,9 @@ Rules:
   patterns, bullet style, tense, formatting conventions, and level of
   formulation. If my bullets follow a pattern (e.g. "accomplished X,
   measured by Y"), keep it; if my sections use specific names or my
-  summary has a characteristic cadence, preserve them.
+  summary has a characteristic cadence, preserve them. The style
+  references above show how I write in sent documents — prefer their
+  phrasing where it is consistent with the master resume.
 - Do not add sections, bullet points, or skills that no approved change
   calls for. Do not trim content that no approved change calls for.
 - Use the numbers already in my resume; do not fabricate metrics.

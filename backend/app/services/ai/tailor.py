@@ -21,7 +21,8 @@ from typing import Any
 from sqlmodel import Session, select
 
 from app.db import engine
-from app.models import JobListing, UserProfile
+from app.models import JobListing, MaterialKind, UserProfile
+from app.services import material_refs
 from app.services.ai import LLMError, LLMNotConfigured, chat
 from app.services.ai.analysis import _extract_json, _run_listing_analysis
 from app.services.ai.prompts import render_prompt
@@ -308,6 +309,10 @@ def _run_apply(
                     job_description=description,
                     approved_changes=json.dumps(approved, indent=2),
                     approved_structural=json.dumps(approved_structural, indent=2),
+                    style_references=material_refs.style_references(
+                        session, MaterialKind.RESUME, listing=listing
+                    )
+                    or "(none yet — this is the first document)",
                 ),
             },
         ],
