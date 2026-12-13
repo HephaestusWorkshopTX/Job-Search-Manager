@@ -136,6 +136,9 @@ export function ProfileCard() {
   const [salaryPreset, setSalaryPreset] = useState<string>('No preference')
   const [salaryCustom, setSalaryCustom] = useState('')
   const [rolePresets, setRolePresets] = useState<Set<string>>(new Set())
+  const [missingSkills, setMissingSkills] = useState<string[]>([])
+  const [skillInput, setSkillInput] = useState('')
+  const [skillBusy, setSkillBusy] = useState(false)
   const [email, setEmail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -202,6 +205,7 @@ export function ProfileCard() {
           setSalaryCustom(sal)
         }
         setRolePresets(presetKeys(ROLE_PRESETS, profile.role_domains))
+        setMissingSkills(profile.missing_skills ?? [])
       })
       .catch((err: unknown) =>
         setError(err instanceof Error ? err.message : 'Failed to load profile'),
@@ -256,6 +260,42 @@ export function ProfileCard() {
       setError(err instanceof Error ? err.message : 'Failed to save profile')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const addSkill = async () => {
+    const phrase = skillInput.trim()
+    if (!phrase || skillBusy) return
+    setSkillBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.addMissingSkill(phrase)
+      setMissingSkills(res.missing_skills)
+      setSkillInput('')
+      setNotice('Saved — match scores updating')
+      void api.scoreListings().catch(() => {})
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save skill')
+    } finally {
+      setSkillBusy(false)
+    }
+  }
+
+  const removeSkill = async (phrase: string) => {
+    if (skillBusy) return
+    setSkillBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.removeMissingSkill(phrase)
+      setMissingSkills(res.missing_skills)
+      setNotice('Removed — match scores updating')
+      void api.scoreListings().catch(() => {})
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to remove skill')
+    } finally {
+      setSkillBusy(false)
     }
   }
 
@@ -396,6 +436,55 @@ export function ProfileCard() {
               onChange={set('excluded_keywords')}
               placeholder="comma-separated title keywords to skip, e.g. intern, sales, nurse, clearance"
             />
+          </Section>
+
+          <Section title="Skills you don't have">
+            <p className="text-xs text-neutral-500">
+              Confirmed gaps — job requirements mentioning these get
+              flagged and penalized, never hidden. You can also confirm
+              them per-listing from a match report's "I don't have this".
+            </p>
+            {missingSkills.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {missingSkills.map((s) => (
+                  <span
+                    key={s}
+                    className="inline-flex items-center gap-1 rounded-full bg-neutral-800 px-2.5 py-1 text-xs text-neutral-300"
+                  >
+                    {s}
+                    <button
+                      onClick={() => void removeSkill(s)}
+                      disabled={skillBusy}
+                      aria-label={`Remove ${s}`}
+                      className="text-neutral-500 hover:text-red-400 disabled:opacity-50"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <input
+                value={skillInput}
+                onChange={(e) => setSkillInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void addSkill()
+                  }
+                }}
+                placeholder="e.g. PhD in Physics, wet-lab experience"
+                className="flex-1 rounded-md bg-neutral-900 px-2 py-1 text-sm text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
+              />
+              <button
+                onClick={() => void addSkill()}
+                disabled={skillBusy || !skillInput.trim()}
+                className="rounded-lg bg-neutral-800 px-3 py-1.5 text-sm font-medium text-neutral-200 hover:bg-neutral-700 disabled:opacity-50"
+              >
+                {skillBusy ? 'Saving…' : 'Add'}
+              </button>
+            </div>
           </Section>
 
           <Section title="Notes">

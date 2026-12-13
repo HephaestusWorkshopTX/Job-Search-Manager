@@ -82,7 +82,7 @@ export function ScoreStat({ score }: { score: number }) {
   return (
     <span
       className={`text-lg font-bold leading-none ${scoreStyle(score)}`}
-      title="Blended resume-match score (semantic + keywords + role domain)"
+      title="Match score — blended estimate (semantic + keywords + role domain), adjusted by fit flags. Not the LLM match report."
     >
       {score}%
       <span className="ml-1 text-xs font-normal text-neutral-500">match</span>

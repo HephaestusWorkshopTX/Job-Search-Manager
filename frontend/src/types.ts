@@ -135,6 +135,8 @@ export interface UserProfile {
   resume_uploaded_at: string | null
   /** Hash of the cleaned resume text analyses consume. */
   resume_fingerprint: string | null
+  /** Skills/credentials confirmed missing — flagged on matching JDs. */
+  missing_skills?: string[] | null
   updated_at: string
 }
 
@@ -162,6 +164,18 @@ export interface LLMSettings {
   providers: LLMProviderSetting[]
 }
 
+/** A visible stretch signal behind the match score — never a filter.
+ * `code` is stable (degree-gap, degree-borderline, missing-skill,
+ * domain-mismatch); `label` is human-readable. */
+export interface FitFlag {
+  code: string
+  label: string
+  /** Explicit score delta; defaults to the standard flag penalty. */
+  delta?: number
+  /** 'good' marks positive signals (e.g. similar to applied jobs). */
+  tone?: 'warn' | 'good'
+}
+
 /** Per-component breakdown behind a listing's blended match_score.
  * Component values are range-normalized 0-100; `raw` holds the
  * unnormalized measurements. */
@@ -172,6 +186,12 @@ export interface ScoreBreakdown {
   raw?: { semantic?: number | null; keywords?: number | null; domain?: number | null }
   score?: number
   weights?: Record<string, number>
+  /** Stretch signals applied as bounded penalties — nothing removed. */
+  fit_flags?: FitFlag[]
+  /** Net score adjustment from flags/bonus (negative = penalized). */
+  fit_adjustment?: number | null
+  /** Blend score before flag adjustment. */
+  uncapped_score?: number | null
 }
 
 /** One proposed resume change in a tailoring plan — user can approve,

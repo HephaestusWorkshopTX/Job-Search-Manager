@@ -92,7 +92,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
     try {
       setListing(await api.analyzeListing(listing.id, force))
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : 'analysis failed')
+      setActionError(e instanceof Error ? e.message : 'match report failed')
     } finally {
       setBusy(null)
     }
@@ -226,10 +226,10 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
               className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium hover:bg-sky-500 disabled:opacity-50"
             >
               {analysisRunning
-                ? `Analyzing… ${STAGE_LABELS[analysis?.stage ?? ''] ?? ''}`
+                ? `Report running… ${STAGE_LABELS[analysis?.stage ?? ''] ?? ''}`
                 : analysis?.status === 'done'
-                  ? 'Re-run analysis'
-                  : 'Run match analysis'}
+                  ? 'Re-run match report'
+                  : 'Run match report'}
             </button>
             <button
               onClick={() => void runTailor(true)}
@@ -266,7 +266,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
           {(analysisRunning || analysis?.status === 'error') && (
             <section className="mt-6">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Match analysis
+                Match report
               </h3>
               {analysisRunning ? (
                 <p className="text-sm text-neutral-400">
@@ -276,7 +276,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                 </p>
               ) : (
                 <p className="text-sm text-red-400">
-                  Analysis failed: {analysis?.error ?? 'unknown error'}
+                  Match report failed: {analysis?.error ?? 'unknown error'}
                 </p>
               )}
             </section>
@@ -285,11 +285,11 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
           {analysis?.status === 'done' && analysis.requirements && (
             <section className="mt-6">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
-                Match analysis
+                Match report
               </h3>
               {analysisStale && (
                 <p className="mb-2 text-xs text-amber-400">
-                  Resume changed since this report — re-run analysis for the
+                  Resume changed since this report — re-run it for the
                   current resume.
                 </p>
               )}
@@ -297,6 +297,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                 analysis={analysis as MatchAnalysis}
                 requirements={analysis.requirements}
                 resumeItems={analysis.resume_items ?? []}
+                onMissingSkillSaved={onChanged}
               />
             </section>
           )}
@@ -528,7 +529,12 @@ function ScoreSection({ listing }: { listing: JobListing }) {
         <span className="text-3xl font-bold text-neutral-100">
           {score != null ? Math.round(score) : '—'}
         </span>
-        <span className="text-sm text-neutral-500">match score</span>
+        <span
+          className="text-sm text-neutral-500"
+          title="Fast blended estimate — semantic + keywords + role domain, adjusted by fit flags. Run the match report below for the deeper LLM analysis."
+        >
+          match score
+        </span>
       </div>
       {breakdown && (
         <div className="mt-3 flex flex-col gap-2">
@@ -557,6 +563,31 @@ function ScoreSection({ listing }: { listing: JobListing }) {
               </div>
             )
           })}
+          {breakdown.fit_flags && breakdown.fit_flags.length > 0 && (
+            <div className="mt-3 flex flex-col gap-1 border-t border-neutral-800 pt-2">
+              {breakdown.fit_flags.map((flag, i) => (
+                <p
+                  key={i}
+                  className={
+                    flag.tone === 'good'
+                      ? 'text-xs text-emerald-300/90'
+                      : 'text-xs text-amber-300/90'
+                  }
+                >
+                  {flag.tone === 'good' ? '✓' : '⚠'} {flag.label}
+                </p>
+              ))}
+              {breakdown.fit_adjustment != null && breakdown.fit_adjustment !== 0 && (
+                <p className="text-xs text-neutral-500">
+                  score adjustment{' '}
+                  {breakdown.fit_adjustment > 0 ? '+' : ''}
+                  {breakdown.fit_adjustment}
+                  {breakdown.uncapped_score != null &&
+                    ` · unadjusted ${Math.round(breakdown.uncapped_score)}`}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

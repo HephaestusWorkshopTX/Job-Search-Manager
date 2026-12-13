@@ -82,7 +82,7 @@ export function PipelineView({
         setMatchApp(await api.analyzeApplication(app.id))
         return
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : 'Analysis failed to start')
+        setActionError(err instanceof Error ? err.message : 'Match report failed to start')
         return
       }
     }
@@ -287,7 +287,7 @@ export function PipelineView({
                         </span>
                       )}
                       {matchStatus === 'running' && (
-                        <span className="text-xs text-amber-400">analyzing…</span>
+                        <span className="text-xs text-amber-400">report running…</span>
                       )}
                     </div>
                     <div className="mt-3 flex items-center gap-2">
@@ -303,7 +303,7 @@ export function PipelineView({
                       </select>
                       <button
                         onClick={() => void openMatch(app)}
-                        title={matchStatus === 'done' ? 'View match analysis' : 'Run resume-match analysis'}
+                        title={matchStatus === 'done' ? 'View match report' : 'Run match report'}
                         className="rounded-md px-2 py-1 text-xs text-sky-400 hover:bg-sky-950 disabled:opacity-50"
                       >
                         {matchStatus === 'done' ? 'Report' : 'Match'}

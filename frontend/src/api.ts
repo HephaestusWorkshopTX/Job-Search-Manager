@@ -147,10 +147,13 @@ export const api = {
       { method: 'POST' },
     ),
   scoreListings: (force = false) =>
-    request<{ scored: number; total: number; stale?: number; method?: string }>(
-      `/listings/score${force ? '?force=true' : ''}`,
-      { method: 'POST' },
-    ),
+    request<{
+      scored: number
+      total: number
+      stale?: number
+      method?: string
+      applications_linked?: number
+    }>(`/listings/score${force ? '?force=true' : ''}`, { method: 'POST' }),
   enrichListings: () => request<{ started: boolean }>('/listings/enrich', { method: 'POST' }),
   enrichStatus: () =>
     request<{ running: boolean; done: number; total: number; errors: number }>('/listings/enrich/status'),
@@ -189,6 +192,16 @@ export const api = {
     return response.json() as Promise<UserProfile>
   },
   getResume: () => request<ResumeInfo>('/profile/resume'),
+  addMissingSkill: (phrase: string) =>
+    request<{ missing_skills: string[] }>('/profile/missing-skills', {
+      method: 'POST',
+      body: JSON.stringify({ phrase }),
+    }),
+  removeMissingSkill: (phrase: string) =>
+    request<{ missing_skills: string[] }>('/profile/missing-skills', {
+      method: 'DELETE',
+      body: JSON.stringify({ phrase }),
+    }),
   getLlmSettings: () => request<LLMSettings>('/profile/llm'),
   saveLlmSettings: (providers: {
     name: string

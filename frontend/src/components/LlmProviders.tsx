@@ -100,7 +100,7 @@ export function LlmProviders() {
         </span>
       </div>
       <p className="mt-1 text-xs text-neutral-500">
-        Ordered failover chain for match analysis — first healthy provider
+        Ordered failover chain for match reports — first healthy provider
         wins. Works with any OpenAI-compatible endpoint (Gemini, local
         llama.cpp/LM Studio, OpenRouter…). API keys are stored write-only;
         leave the key field empty to keep the saved one.

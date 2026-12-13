@@ -74,10 +74,16 @@ export function JobsView() {
     setError(null)
     try {
       const result = await api.scoreListings(force)
+      const linked =
+        result.applications_linked
+          ? ` · linked ${result.applications_linked} tracked job${
+              result.applications_linked === 1 ? '' : 's'
+            }`
+          : ''
       setNotice(
         result.stale === 0
-          ? 'All scores current — nothing to rescore'
-          : `Scored ${result.scored} of ${result.total} listings (${result.method ?? 'semantic'})`,
+          ? `All match scores current — nothing to update${linked}`
+          : `Updated ${result.scored} of ${result.total} match scores (${result.method ?? 'semantic'})${linked}`,
       )
       await load()
     } catch (err) {
@@ -148,18 +154,18 @@ export function JobsView() {
           <button
             onClick={() => void rescore()}
             disabled={scoring}
-            title="Rescore listings with stale or missing scores"
+            title="Recompute match scores that are stale or missing — includes tracked jobs; no LLM involved"
             className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
           >
-            {scoring ? 'Scoring…' : 'Rescore'}
+            {scoring ? 'Scoring…' : 'Update scores'}
           </button>
           <button
             onClick={() => void rescore(true)}
             disabled={scoring}
-            title="Force-rescore every listing (reuses cached embeddings)"
+            title="Force-recompute every match score from scratch — reuses cached embeddings; includes tracked jobs"
             className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-400 hover:bg-neutral-800 disabled:opacity-50"
           >
-            Rescore all
+            Recompute all
           </button>
           <button
             onClick={() => void enrich()}
@@ -193,6 +199,14 @@ export function JobsView() {
           </button>
         ))}
       </div>
+
+      <p className="text-xs text-neutral-500">
+        <span className="font-medium text-neutral-400">Match score</span> is the
+        fast blended estimate on each card — updated by the buttons above.
+        A <span className="font-medium text-neutral-400">match report</span> is a
+        deeper LLM analysis of requirements vs your resume, run per job from
+        Details or the pipeline.
+      </p>
 
       {notice && <p className="text-sm text-emerald-400">{notice}</p>}
       {error && <p className="text-sm text-red-400">{error}</p>}

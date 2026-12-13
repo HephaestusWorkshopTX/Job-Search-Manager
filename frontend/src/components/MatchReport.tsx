@@ -94,7 +94,7 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
       // status (e.g. from a restart) must not block a manual retry.
       setApp(await api.analyzeApplication(app.id, true))
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to start analysis')
+      setActionError(err instanceof Error ? err.message : 'Failed to start match report')
     }
   }, [app.id])
 
@@ -118,7 +118,7 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
             <p className="text-xs text-neutral-500">
               {analysis?.status === 'done' && analysis.analyzed_at
                 ? `analyzed ${new Date(analysis.analyzed_at).toLocaleString()}`
-                : 'resume match analysis'}
+                : 'match report'}
               {analysis?.description_source === 'fetch' && ' · description fetched live'}
             </p>
             {analysisStale && (
@@ -140,7 +140,7 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
           {analysis?.status === 'running' && (
             <div className="flex flex-col items-center gap-2 py-10 text-center">
               <div className="h-6 w-6 animate-spin rounded-full border-2 border-sky-500 border-t-transparent" />
-              <p className="text-sm text-neutral-300">Analyzing with LLM…</p>
+              <p className="text-sm text-neutral-300">Generating match report…</p>
               <p className="text-xs text-neutral-400">
                 {STAGE_LABELS[analysis.stage ?? ''] ?? 'getting started'}
                 {elapsedSecs != null && ` · ${elapsedSecs}s elapsed`}
@@ -164,12 +164,17 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
           )}
 
           {analysis?.status === 'done' && (
-            <AnalysisResults analysis={analysis} requirements={requirements} resumeItems={resumeItems} />
+            <AnalysisResults
+              analysis={analysis}
+              requirements={requirements}
+              resumeItems={resumeItems}
+              onMissingSkillSaved={onChanged}
+            />
           )}
 
           {!analysis && (
             <p className="py-6 text-center text-sm text-neutral-400">
-              No analysis yet.
+              No match report yet.
             </p>
           )}
         </div>
@@ -190,7 +195,7 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
             disabled={analysis?.status === 'running' && polls < MAX_POLLS}
             className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium hover:bg-sky-500 disabled:opacity-50"
           >
-            {analysis?.status === 'done' ? 'Re-run analysis' : 'Run analysis'}
+            {analysis?.status === 'done' ? 'Re-run match report' : 'Run match report'}
           </button>
         </footer>
       </div>
@@ -228,12 +233,14 @@ interface AnalysisResultsProps {
   analysis: MatchAnalysis
   requirements: NonNullable<MatchAnalysis['requirements']>
   resumeItems: NonNullable<MatchAnalysis['resume_items']>
+  /** Called after a missing skill is confirmed and scores rescored. */
+  onMissingSkillSaved?: () => void
 }
 
 /** Shared requirements-vs-resume report — used by the application
  *  MatchReport modal and the listing detail view. Requirements are
  *  tabbed by kind (must-have / nice-to-have / responsibilities). */
-export function AnalysisResults({ analysis, requirements, resumeItems }: AnalysisResultsProps) {
+export function AnalysisResults({ analysis, requirements, resumeItems, onMissingSkillSaved }: AnalysisResultsProps) {
   const counts = requirements.reduce<Record<string, number>>((acc, r) => {
     acc[r.verdict] = (acc[r.verdict] ?? 0) + 1
     return acc
@@ -241,6 +248,48 @@ export function AnalysisResults({ analysis, requirements, resumeItems }: Analysi
   const groups = groupByKind(requirements)
   const [activeKind, setActiveKind] = useState(groups[0]?.[0] ?? '')
   const active = groups.find(([k]) => k === activeKind) ?? groups[0]
+
+  // Missing-skill confirmation: phrases the user lacks are saved to the
+  // profile and penalize matching JDs on future scores.
+  const [missingSkills, setMissingSkills] = useState<string[] | null>(null)
+  const [skillSaving, setSkillSaving] = useState<number | null>(null)
+  const [skillError, setSkillError] = useState<string | null>(null)
+  const [rescoring, setRescoring] = useState(false)
+
+  useEffect(() => {
+    api
+      .getProfile()
+      .then((p) => setMissingSkills(p?.missing_skills ?? []))
+      .catch(() => setMissingSkills([]))
+  }, [])
+
+  const savedPhrases = new Set(
+    (missingSkills ?? []).map((s) => s.trim().toLowerCase()),
+  )
+
+  const confirmMissing = async (idx: number, text: string) => {
+    setSkillSaving(idx)
+    setSkillError(null)
+    try {
+      const res = await api.addMissingSkill(text)
+      setMissingSkills(res.missing_skills)
+      setRescoring(true)
+      // Scores are stale-marked server-side; rescore so the change is
+      // visible immediately rather than on the next poll.
+      try {
+        await api.scoreListings()
+      } catch {
+        /* stale marks remain — next /score run picks them up */
+      }
+      setRescoring(false)
+      onMissingSkillSaved?.()
+    } catch (err) {
+      setSkillError(err instanceof Error ? err.message : 'Failed to save')
+      setRescoring(false)
+    } finally {
+      setSkillSaving(null)
+    }
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -253,6 +302,8 @@ export function AnalysisResults({ analysis, requirements, resumeItems }: Analysi
         <Chip label={`${counts.matched ?? 0} matched`} className={VERDICT_STYLES.matched} />
         <Chip label={`${counts.partial ?? 0} partial`} className={VERDICT_STYLES.partial} />
         <Chip label={`${counts.missing ?? 0} missing`} className={VERDICT_STYLES.missing} />
+        {rescoring && <span className="self-center text-neutral-500">rescoring matches…</span>}
+        {skillError && <span className="self-center text-red-400">{skillError}</span>}
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <section>
@@ -299,6 +350,23 @@ export function AnalysisResults({ analysis, requirements, resumeItems }: Analysi
                       <p className="mt-1 text-xs italic text-neutral-400">
                         “{req.evidence}”
                       </p>
+                    )}
+                    {(req.verdict === 'missing' || req.verdict === 'partial') && (
+                      <div className="mt-1.5">
+                        {savedPhrases.has(req.text.trim().toLowerCase()) ? (
+                          <span className="text-xs text-emerald-400">
+                            saved to profile — flags matching jobs
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => void confirmMissing(i, req.text)}
+                            disabled={skillSaving === i}
+                            className="rounded border border-neutral-700 px-2 py-0.5 text-xs text-neutral-400 hover:border-amber-600 hover:text-amber-300 disabled:opacity-50"
+                          >
+                            {skillSaving === i ? 'Saving…' : "I don't have this"}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
