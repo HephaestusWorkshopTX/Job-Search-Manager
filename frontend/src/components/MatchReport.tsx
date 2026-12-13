@@ -19,6 +19,19 @@ const VERDICT_STYLES: Record<MatchVerdict, string> = {
   missing: 'bg-red-950 text-red-300',
 }
 
+// Per-requirement verdict as a large glyph; dimmed when the user's
+// profile overrides what the resume-only analysis concluded.
+const VERDICT_GLYPHS: Record<MatchVerdict, string> = {
+  matched: '✓',
+  partial: '◐',
+  missing: '✗',
+}
+const VERDICT_GLYPH_STYLES: Record<MatchVerdict, string> = {
+  matched: 'text-emerald-400',
+  partial: 'text-amber-400',
+  missing: 'text-red-400',
+}
+
 const ITEM_STYLES: Record<ResumeItem['verdict'], string> = {
   used: 'bg-sky-950 text-sky-300',
   partial: 'bg-neutral-800 text-neutral-300',
@@ -411,11 +424,19 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
                 className="rounded-lg border border-neutral-800 bg-neutral-950 p-2.5"
               >
                 <div className="flex items-start gap-2">
-                  <div className="flex flex-col items-start gap-1">
-                    <Chip
-                      label={req.verdict}
-                      className={VERDICT_STYLES[req.verdict] ?? VERDICT_STYLES.missing}
-                    />
+                  <div className="flex flex-col items-start gap-1 pt-0.5">
+                    <span
+                      title={
+                        confirmedHits.length > 0 || missingHits.length > 0
+                          ? `${req.verdict} — resume-only verdict; your profile marks below override it`
+                          : `${req.verdict} — resume-vs-requirements verdict`
+                      }
+                      className={`text-2xl leading-none ${
+                        VERDICT_GLYPH_STYLES[req.verdict] ?? 'text-neutral-400'
+                      } ${confirmedHits.length > 0 || missingHits.length > 0 ? 'opacity-40' : ''}`}
+                    >
+                      {VERDICT_GLYPHS[req.verdict] ?? '•'}
+                    </span>
                     {(confirmedHits.length > 0 || missingHits.length > 0) && (
                       <span className="text-sm leading-none">
                         {confirmedHits.length > 0 && (
