@@ -25,7 +25,7 @@ from app.models import JobListing, UserProfile
 from app.services.ai import LLMError, LLMNotConfigured, chat
 from app.services.ai.analysis import _extract_json, _run_listing_analysis
 from app.services.ai.prompts import render_prompt
-from app.services.resume import clean_resume_text
+from app.services.resume import clean_resume_text, fingerprint_resume_text
 
 log = logging.getLogger(__name__)
 
@@ -101,9 +101,12 @@ def _ensure_contact_info(markdown: str, resume_text: str) -> str:
 # ─── Shared inputs ───────────────────────────────────────────────────
 
 
-def _resume_text(session: Session) -> str:
+def _resume(session: Session) -> tuple[str, str]:
+    """(cleaned resume text, fingerprint) — same fingerprint the match
+    analysis stamps, so tailored outputs flag staleness identically."""
     profile = session.exec(select(UserProfile)).first()
-    return clean_resume_text(profile.resume_text) if profile else ""
+    cleaned = clean_resume_text(profile.resume_text) if profile else ""
+    return cleaned, fingerprint_resume_text(cleaned)
 
 
 def _description(session: Session, listing: JobListing) -> str | None:
@@ -178,7 +181,7 @@ def _normalize_list(raw: Any, id_prefix: str) -> list[dict[str, str]]:
 
 def _run_plan(session: Session, listing: JobListing) -> None:
     description = _description(session, listing)
-    resume_text = _resume_text(session)
+    resume_text, resume_fp = _resume(session)
     if not description:
         _error(listing, "no job description available — fetch descriptions first")
         return
@@ -239,6 +242,7 @@ def _run_plan(session: Session, listing: JobListing) -> None:
                 "notes": notes,
                 "gap_count": len(gaps),
             },
+            "resume_fingerprint": resume_fp,
             "generated_at": _now(),
         },
     )
@@ -278,7 +282,7 @@ def _run_apply(
     approved_structural: list[dict[str, str]],
 ) -> None:
     description = _description(session, listing)
-    resume_text = _resume_text(session)
+    resume_text, resume_fp = _resume(session)
     if not description:
         _error(listing, "no job description available — fetch descriptions first")
         return
@@ -323,6 +327,7 @@ def _run_apply(
             "status": "done",
             "markdown": markdown,
             "applied_changes": approved + approved_structural,
+            "resume_fingerprint": resume_fp,
             "generated_at": _now(),
         },
     )

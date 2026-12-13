@@ -5,6 +5,7 @@ Returns stripped text; raises ValueError for unsupported types or
 unreadable content so the API can return a clean 422.
 """
 
+import hashlib
 import io
 import re
 import zipfile
@@ -194,6 +195,23 @@ def clean_resume_text(text: str | None) -> str:
         if cleaned:
             kept.append(cleaned)
     return "\n".join(kept).strip()
+
+
+def fingerprint_resume_text(cleaned_text: str) -> str:
+    """Short stable hash of already-cleaned resume text.
+
+    Analyses stamp this into their JSON payloads so the UI can flag
+    reports generated against an older resume. Empty input → "".
+    """
+    if not cleaned_text:
+        return ""
+    return hashlib.sha256(cleaned_text.encode("utf-8")).hexdigest()[:16]
+
+
+def resume_fingerprint(raw_text: str | None) -> str:
+    """Fingerprint of a raw resume — cleans first so the hash reflects
+    exactly what the LLM consumes (contact details/dates excluded)."""
+    return fingerprint_resume_text(clean_resume_text(raw_text))
 
 
 def _pdf_text(data: bytes) -> str:

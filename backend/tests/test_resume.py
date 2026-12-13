@@ -212,3 +212,29 @@ class TestResumeNoise:
         assert "Tech Institute" not in clean
         assert "Chicago" not in clean
         assert "Aug 2017" not in clean
+
+
+class TestResumeFingerprint:
+    def test_stable_and_content_sensitive(self) -> None:
+        from app.services.resume import resume_fingerprint
+
+        a = resume_fingerprint("Python, FDA experience")
+        assert a == resume_fingerprint("Python, FDA experience")
+        assert a != resume_fingerprint("Python, FDA, robotics")
+        assert len(a) == 16
+
+    def test_ignores_cleaned_noise(self) -> None:
+        """Contact details and dates are stripped before hashing — edits
+        that only touch them must not invalidate analyses."""
+        from app.services.resume import resume_fingerprint
+
+        assert resume_fingerprint("a@b.com • (555) 123-4567\nPython") == (
+            resume_fingerprint("x@y.com\nPython • Jan 2020 – Present")
+        )
+
+    def test_empty(self) -> None:
+        from app.services.resume import fingerprint_resume_text, resume_fingerprint
+
+        assert resume_fingerprint(None) == ""
+        assert resume_fingerprint("") == ""
+        assert fingerprint_resume_text("") == ""

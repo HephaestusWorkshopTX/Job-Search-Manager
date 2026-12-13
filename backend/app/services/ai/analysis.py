@@ -199,6 +199,7 @@ def _execute_analysis(
     obj: Application | JobListing,
     description: str,
     resume_text: str,
+    resume_fp: str,
     desc_source: str,
 ) -> None:
     """Run the LLM passes and write the final status onto obj.match_analysis.
@@ -231,21 +232,29 @@ def _execute_analysis(
             "status": "done",
             **result,
             "description_source": desc_source,
+            # Hash of the cleaned resume text this report consumed — the
+            # UI compares it to the profile's current fingerprint to flag
+            # reports generated before the latest resume upload.
+            "resume_fingerprint": resume_fp,
             "analyzed_at": _now(),
         }
     session.add(obj)
     session.commit()
 
 
-def _profile_resume_text(session: Session) -> str:
+def _profile_resume(session: Session) -> tuple[str, str]:
+    """(cleaned resume text, fingerprint) — the fingerprint hashes the
+    same cleaned text the LLM consumes, so it only changes when the
+    analysis input actually changes."""
     profile = session.exec(select(UserProfile)).first()
-    from app.services.resume import clean_resume_text
+    from app.services.resume import clean_resume_text, fingerprint_resume_text
 
-    return clean_resume_text(profile.resume_text) if profile else ""
+    cleaned = clean_resume_text(profile.resume_text) if profile else ""
+    return cleaned, fingerprint_resume_text(cleaned)
 
 
 def _run_analysis(session: Session, app: Application) -> None:
-    resume_text = _profile_resume_text(session)
+    resume_text, resume_fp = _profile_resume(session)
     description, desc_source = _job_description(session, app)
 
     if not description:
@@ -269,11 +278,11 @@ def _run_analysis(session: Session, app: Application) -> None:
         )
         return
 
-    _execute_analysis(session, app, description, resume_text, desc_source)
+    _execute_analysis(session, app, description, resume_text, resume_fp, desc_source)
 
 
 def _run_listing_analysis(session: Session, listing: JobListing) -> None:
-    resume_text = _profile_resume_text(session)
+    resume_text, resume_fp = _profile_resume(session)
     description = listing.description
     desc_source = "listing"
     if not description and listing.url:
@@ -304,7 +313,7 @@ def _run_listing_analysis(session: Session, listing: JobListing) -> None:
         session.commit()
         return
 
-    _execute_analysis(session, listing, description, resume_text, desc_source)
+    _execute_analysis(session, listing, description, resume_text, resume_fp, desc_source)
 
 
 def analyze_listing(listing_id: int) -> None:

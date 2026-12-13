@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MatchRequirement } from '../types'
 import { api } from '../api'
+import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import type { Application, MatchAnalysis, MatchVerdict, ResumeItem } from '../types'
 
 const POLL_MS = 5_000
@@ -46,6 +47,10 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
 
   const analysis = app.match_analysis
   const running = analysis?.status === 'running'
+  const resumeFp = useResumeFingerprint()
+  const analysisStale =
+    analysis?.status === 'done' &&
+    resumeArtifactStale(analysis.resume_fingerprint, resumeFp)
 
   // Elapsed-time ticker while a run is in flight — two LLM passes can
   // take minutes, so show the user it's alive and which step it's on.
@@ -116,6 +121,11 @@ export function MatchReport({ app: initial, onClose, onChanged }: MatchReportPro
                 : 'resume match analysis'}
               {analysis?.description_source === 'fetch' && ' · description fetched live'}
             </p>
+            {analysisStale && (
+              <p className="mt-0.5 text-xs text-amber-400">
+                Resume changed since this report — re-run for the current resume.
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}

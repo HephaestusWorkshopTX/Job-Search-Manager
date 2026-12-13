@@ -227,3 +227,32 @@ class TestAnalyzeApplication:
         session.expire_all()
         result = session.get(Application, app.id).match_analysis
         assert result["requirements"][0]["verdict"] == "missing"
+
+    def test_done_stamps_resume_fingerprint(self, session: Session, monkeypatch) -> None:
+        """The payload carries a hash of the resume it consumed so the UI
+        can flag reports generated before the latest resume upload."""
+        from app.services.resume import resume_fingerprint
+
+        app = _app(session)
+        _profile(session)
+        session.add(
+            JobListing(
+                source="x", external_id="e", title="t", company="c",
+                url="https://x/1", application_id=app.id, description="desc",
+            )
+        )
+        session.commit()
+        responses = iter(
+            [
+                json.dumps({"requirements": [{"text": "R", "kind": "must_have", "category": "skill"}]}),
+                json.dumps({"matches": [], "resume_items": [], "summary": ""}),
+            ]
+        )
+        monkeypatch.setattr(analysis, "chat", lambda *a, **k: next(responses))
+
+        analysis.analyze_application(app.id)
+
+        session.expire_all()
+        result = session.get(Application, app.id).match_analysis
+        assert result["status"] == "done"
+        assert result["resume_fingerprint"] == resume_fingerprint("Python, FDA experience")

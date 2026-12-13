@@ -28,6 +28,7 @@ const mockProfile = {
   work_authorization: null,
   resume_filename: null,
   resume_uploaded_at: null,
+  resume_fingerprint: null,
   updated_at: '2026-12-12T00:00:00Z',
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
+import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
 
 const POLL_MS = 4_000
@@ -41,6 +42,13 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const analysisRunning = analysis?.status === 'running'
   const resumeRunning = tailored?.status === 'running'
   const plan = tailored?.status === 'review' ? tailored.plan : undefined
+  const resumeFp = useResumeFingerprint()
+  const analysisStale =
+    analysis?.status === 'done' &&
+    resumeArtifactStale(analysis.resume_fingerprint, resumeFp)
+  const tailoredStale =
+    (tailored?.status === 'review' || tailored?.status === 'done') &&
+    resumeArtifactStale(tailored.resume_fingerprint, resumeFp)
 
   // Seed edit drafts when a new plan lands (keyed by generation time so
   // re-planning resets unchecked/edited state). Structural ids (s*) and
@@ -279,6 +287,12 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
                 Match analysis
               </h3>
+              {analysisStale && (
+                <p className="mb-2 text-xs text-amber-400">
+                  Resume changed since this report — re-run analysis for the
+                  current resume.
+                </p>
+              )}
               <AnalysisResults
                 analysis={analysis as MatchAnalysis}
                 requirements={analysis.requirements}
@@ -315,6 +329,12 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                   </div>
                 )}
               </div>
+              {tailoredStale && (
+                <p className="mb-2 text-xs text-amber-400">
+                  Resume changed since this was generated — re-plan for the
+                  current resume.
+                </p>
+              )}
               {resumeRunning ? (
                 <p className="text-sm text-neutral-400">
                   {STAGE_LABELS[tailored?.stage ?? ''] ?? 'working'}
