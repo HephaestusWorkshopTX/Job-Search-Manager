@@ -27,9 +27,18 @@ Return ONLY a JSON object (no markdown, no commentary) with this shape:
 }
 
 Rules:
+
 - `must_have` = stated as required / minimum qualifications.
 - `nice_to_have` = preferred / bonus qualifications.
 - `responsibility` = what the person will do (not a qualification).
-- Keep `text` under 12 words. Merge duplicates. Max 25 requirements,
+- Atomic requirements: split compound qualifications into separate
+  items — "SQL, APIs, data pipelines, and cloud services (GCP/AWS)"
+  becomes four requirements ('SQL', 'APIs', 'data pipelines',
+  'cloud services (GCP/AWS)'), each independently checkable against
+  a resume. All split items inherit the same `kind` and `category`.
+- Keep genuinely single requirements whole: alternative credential
+  paths ("PhD or Master's + 5 years"), named methodologies, and
+  degree+field pairs ("PhD in Computer Science") are one item each.
+- Keep `text` under 12 words. Merge duplicates. Max 30 requirements,
   must-haves first.
 - Ignore boilerplate (EEO statements, benefits, application instructions).
