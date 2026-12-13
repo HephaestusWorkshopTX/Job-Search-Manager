@@ -8,6 +8,7 @@ import {
   TextField,
 } from './profile-fields'
 import { LocationTargets, summarizeTargeting } from './location-targets'
+import { TrackedOrgs } from './TrackedOrgs'
 
 interface ProfileForm {
   target_locations: string
@@ -475,6 +476,10 @@ export function ProfileCard() {
               onChange={set('excluded_keywords')}
               placeholder="comma-separated title keywords to skip, e.g. intern, sales, nurse, clearance"
             />
+          </Section>
+
+          <Section title="Companies of interest">
+            <TrackedOrgs embedded onChanged={async () => {}} />
           </Section>
 
           <Section title="Skills you don't have">

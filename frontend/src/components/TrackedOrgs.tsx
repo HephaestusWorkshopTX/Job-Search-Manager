@@ -5,6 +5,9 @@ import type { TrackedOrg } from '../types'
 
 interface TrackedOrgsProps {
   onChanged: () => Promise<void>
+  /** Render the org list + add form without card chrome — for embedding
+   *  inside another card's section. */
+  embedded?: boolean
 }
 
 interface OrgPatch {
@@ -196,7 +199,7 @@ function OrgRow({
   )
 }
 
-export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
+export function TrackedOrgs({ onChanged, embedded = false }: TrackedOrgsProps) {
   const [orgs, setOrgs] = useState<TrackedOrg[] | null>(null)
   const [open, setOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -313,27 +316,9 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
     }
   }
 
-  return (
-    <div className="rounded-xl border border-neutral-800 bg-neutral-900/50">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-neutral-300 hover:text-neutral-100"
-      >
-        <span>{open ? '▾' : '▸'}</span>
-        Companies of interest
-        {orgs && orgs.length > 0 && (
-          <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-400">
-            {orgs.length}
-          </span>
-        )}
-        <span className="ml-auto text-right text-xs text-neutral-500">
-          mail always ingested · careers sites polled · staffing feeds Staffing tab
-        </span>
-      </button>
-
-      {open && (
-        <div className="flex flex-col gap-3 border-t border-neutral-800 p-4">
-          {orgs && orgs.length > 0 && (
+  const body = (
+    <>
+      {orgs && orgs.length > 0 && (
             <div className="flex flex-col gap-3">
               {([
                 { label: 'Staffing agencies', items: orgs.filter((o) => o.is_staffing) },
@@ -438,8 +423,43 @@ export function TrackedOrgs({ onChanged }: TrackedOrgsProps) {
             </button>
           </div>
 
-          {notice && <p className="text-xs text-emerald-400">{notice}</p>}
-          {error && <p className="text-xs text-red-400">{error}</p>}
+      {notice && <p className="text-xs text-emerald-400">{notice}</p>}
+      {error && <p className="text-xs text-red-400">{error}</p>}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-xs text-neutral-500">
+          mail always ingested · careers sites polled · staffing feeds Staffing tab
+        </p>
+        {body}
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-xl border border-neutral-800 bg-neutral-900/50">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-neutral-300 hover:text-neutral-100"
+      >
+        <span>{open ? '▾' : '▸'}</span>
+        Companies of interest
+        {orgs && orgs.length > 0 && (
+          <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-xs text-neutral-400">
+            {orgs.length}
+          </span>
+        )}
+        <span className="ml-auto text-right text-xs text-neutral-500">
+          mail always ingested · careers sites polled · staffing feeds Staffing tab
+        </span>
+      </button>
+
+      {open && (
+        <div className="flex flex-col gap-3 border-t border-neutral-800 p-4">
+          {body}
         </div>
       )}
     </div>
