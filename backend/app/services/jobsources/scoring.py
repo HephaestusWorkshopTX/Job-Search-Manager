@@ -19,6 +19,7 @@ import re
 from collections import Counter
 
 from app.services.jobsources.jobtext import core_text
+from app.services.jobsources.requirements import hard_gaps
 from app.services.jobsources.role import RoleFilter
 
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#.]{3,}")
@@ -69,7 +70,9 @@ def significant_terms(text: str | None) -> set[str]:
 # too) + less aggressive clean_resume_text preserving domain/skill lines.
 # v4: blended score — semantic cosine + keyword coverage + role-domain
 # coverage, with per-component breakdown stored in match_breakdown.
-SCORE_VERSION = 4
+# v5: hard-requirement gate — credential gaps (e.g. "PhD required" for a
+# candidate) cap the blended score; gaps recorded in match_breakdown.
+SCORE_VERSION = 5
 
 
 def corpus_df(descriptions: list[str | None]) -> dict[str, int]:
@@ -157,6 +160,12 @@ def domain_coverage(
 # re-ranks the already-obvious.
 BLEND_WEIGHTS = {"semantic": 0.30, "keywords": 0.30, "domain": 0.40}
 
+# A hard credential gap ("PhD required" for a master's-level candidate)
+# means the posting is unattainable as written — term coverage can't see
+# it, so the blended score is capped rather than blended away. The cap
+# keeps the listing visible mid-pack instead of buried or top-ranked.
+HARD_GAP_SCORE_CAP = 50.0
+
 # Per-component calibration ranges (raw score → 0-100), measured over the
 # production listing corpus (~245 described postings, Dec 2025). Raw
 # components live in very different bands — semantic cosine spans ~52-66,
@@ -211,6 +220,13 @@ def blended_score(
     )
     breakdown = dict(normalized)
     breakdown["raw"] = dict(present)
-    breakdown["score"] = score
     breakdown["weights"] = {k: BLEND_WEIGHTS[k] for k in present}
+    # Hard-requirement gate: credential gaps cap the score and are
+    # recorded so the UI can explain the drop.
+    gaps = hard_gaps(core_text(job_text) or job_text, resume_text)
+    if gaps:
+        breakdown["hard_gaps"] = gaps
+        breakdown["uncapped_score"] = score
+        score = min(score, HARD_GAP_SCORE_CAP)
+    breakdown["score"] = score
     return score, breakdown
