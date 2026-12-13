@@ -190,9 +190,41 @@ def _llm_analysis(
     return {
         "requirements": requirements,
         "resume_items": matched.get("resume_items") or [],
-        "fit_score": _fit_score(matched.get("fit_score")),
+        # Deterministic verdict rollup is the displayed report score;
+        # the LLM's holistic number is kept for comparison only.
+        "fit_score": report_score(requirements),
+        "llm_fit_score": _fit_score(matched.get("fit_score")),
         "summary": matched.get("summary", ""),
     }
+
+
+# Report score: deterministic rollup of the requirement verdicts, so the
+# number is stable and explainable — the LLM's own fit_score is kept
+# alongside as llm_fit_score but never drives the displayed score.
+# Weights: must-haves count 3x nice-to-haves/responsibilities; matched
+# counts full, partial half, missing zero.
+_KIND_WEIGHTS = {"must_have": 3.0, "nice_to_have": 1.0, "responsibility": 1.0}
+_VERDICT_VALUES = {"matched": 1.0, "partial": 0.5, "missing": 0.0}
+
+
+def report_score(requirements: list[dict[str, Any]]) -> int | None:
+    """0-100 score derived from requirement verdicts.
+
+    100 * sum(kind_weight * verdict_value) / sum(kind_weight) over
+    requirements with a recognized verdict. None when nothing scored.
+    """
+    earned = 0.0
+    possible = 0.0
+    for req in requirements or []:
+        value = _VERDICT_VALUES.get(req.get("verdict"))
+        if value is None:
+            continue
+        weight = _KIND_WEIGHTS.get(req.get("kind"), 1.0)
+        earned += weight * value
+        possible += weight
+    if possible <= 0:
+        return None
+    return round(100 * earned / possible)
 
 
 def _fit_score(value: Any) -> int | None:

@@ -37,8 +37,10 @@ export interface MatchAnalysis {
   error?: string
   requirements?: MatchRequirement[]
   resume_items?: ResumeItem[]
-  /** LLM's holistic 0-100 fit judgment for this role (report score). */
+  /** Deterministic 0-100 rollup of requirement verdicts (report score). */
   fit_score?: number | null
+  /** The LLM's own holistic estimate — stored for comparison only. */
+  llm_fit_score?: number | null
   summary?: string
   description_source?: string
   /** Hash of the cleaned resume text this report consumed — compared

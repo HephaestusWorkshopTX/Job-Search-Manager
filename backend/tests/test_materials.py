@@ -65,3 +65,43 @@ def test_404s(client: TestClient) -> None:
     assert client.get("/api/materials/9999").status_code == 404
     assert client.put("/api/materials/9999", json={"text": "x"}).status_code == 404
     assert client.delete("/api/materials/9999").status_code == 404
+
+
+class TestReportScore:
+    def test_all_matched_is_100(self) -> None:
+        from app.services.ai.analysis import report_score
+
+        reqs = [
+            {"kind": "must_have", "verdict": "matched"},
+            {"kind": "nice_to_have", "verdict": "matched"},
+        ]
+        assert report_score(reqs) == 100
+
+    def test_must_have_weighs_more(self) -> None:
+        from app.services.ai.analysis import report_score
+
+        # One missing must-have hurts more than one missing nice-to-have.
+        must_gap = report_score(
+            [
+                {"kind": "must_have", "verdict": "missing"},
+                {"kind": "must_have", "verdict": "matched"},
+                {"kind": "nice_to_have", "verdict": "matched"},
+            ]
+        )
+        nice_gap = report_score(
+            [
+                {"kind": "must_have", "verdict": "matched"},
+                {"kind": "must_have", "verdict": "matched"},
+                {"kind": "nice_to_have", "verdict": "missing"},
+            ]
+        )
+        assert must_gap is not None and nice_gap is not None
+        assert must_gap < nice_gap
+
+    def test_partial_counts_half_and_empty_is_none(self) -> None:
+        from app.services.ai.analysis import report_score
+
+        assert report_score([{"kind": "must_have", "verdict": "partial"}]) == 50
+        assert report_score([{"kind": "must_have", "verdict": "matched"}]) == 100
+        assert report_score([]) is None
+        assert report_score([{"kind": "must_have"}]) is None

@@ -302,7 +302,11 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
         {analysis.fit_score != null && (
           <span
             className="self-center rounded-full bg-sky-950 px-2.5 py-1 text-sm font-bold text-sky-300"
-            title="Report score — the LLM's holistic fit judgment for this role (0-100)"
+            title={
+              analysis.llm_fit_score != null
+                ? `Report score — deterministic rollup of requirement verdicts (must-haves 3x, matched=1/partial=0.5/missing=0). The LLM's own holistic estimate was ${analysis.llm_fit_score}.`
+                : 'Report score — deterministic rollup of requirement verdicts (must-haves 3x, matched=1/partial=0.5/missing=0)'
+            }
           >
             {analysis.fit_score}
             <span className="ml-1 text-xs font-normal text-sky-400/70">report score</span>
@@ -311,6 +315,17 @@ export function AnalysisResults({ analysis, requirements, resumeItems, onMissing
         <Chip label={`${counts.matched ?? 0} matched`} className={VERDICT_STYLES.matched} />
         <Chip label={`${counts.partial ?? 0} partial`} className={VERDICT_STYLES.partial} />
         <Chip label={`${counts.missing ?? 0} missing`} className={VERDICT_STYLES.missing} />
+        {analysis.fit_score != null &&
+          analysis.llm_fit_score != null &&
+          Math.abs(analysis.fit_score - analysis.llm_fit_score) >= 15 && (
+            <span
+              className="self-center text-amber-400"
+              title="The verdict rollup and the LLM's holistic estimate disagree by 15+ points — worth a closer read of the summary and partial/missing verdicts."
+            >
+              ⚠ scores diverge ({analysis.llm_fit_score} holistic vs{' '}
+              {analysis.fit_score} verdicts)
+            </span>
+          )}
         {rescoring && <span className="self-center text-neutral-500">rescoring matches…</span>}
         {skillError && <span className="self-center text-red-400">{skillError}</span>}
       </div>
