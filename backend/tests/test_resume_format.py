@@ -223,6 +223,179 @@ class TestResumeMarkdown:
         assert run.font.size is not None and run.font.size.pt == 10
         assert str(run.font.color.rgb) == "049093"
 
+    def test_hyperlink_round_trip(self, tmp_path) -> None:
+        """w:hyperlink runs export as [text](url) and regenerate as
+        real hyperlinks — para.runs alone would drop them entirely."""
+        import io
+
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls, qn
+
+        doc = Document()
+        doc.add_paragraph("Name")
+        p = doc.add_paragraph("Site: ")
+        rid = doc.part.relate_to(
+            "https://example.com", RT.HYPERLINK, is_external=True
+        )
+        hl = parse_xml(
+            f'<w:hyperlink {nsdecls("w", "r")} r:id="{rid}"/>'
+        )
+        hl.append(
+            parse_xml(
+                f'<w:r {nsdecls("w")}><w:t>example.com</w:t></w:r>'
+            )
+        )
+        p._p.append(hl)
+        src = tmp_path / "cv.docx"
+        doc.save(src)
+
+        md = resume_docx.docx_to_markdown(src)
+        assert "[example.com](https://example.com)" in md
+
+        data = resume_docx.markdown_to_docx(
+            md, src, neutral_donors=True
+        )
+        out = Document(io.BytesIO(data))
+        links = [
+            el
+            for para in out.paragraphs
+            for el in para._p.findall(f".//{qn('w:hyperlink')}")
+        ]
+        assert len(links) == 1
+        rel = out.part.rels[links[0].get(qn("r:id"))]
+        assert rel.target_ref == "https://example.com"
+
+    def test_section_markers_round_trip(self, tmp_path) -> None:
+        """sectPr carriers export as {pagebreak}/:::cols fences and
+        regenerate with matching section properties."""
+        import io
+
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls, qn
+
+        doc = Document()
+        doc.add_paragraph("Name")
+        doc.add_paragraph("SUMMARY", style="Heading 1")
+        doc.add_paragraph("Summary text")
+        # nextPage carrier, then a 2-col continuous section, then body.
+        carrier = doc.add_paragraph()
+        carrier._p.get_or_add_pPr().append(
+            parse_xml(
+                f'<w:sectPr {nsdecls("w")}>'
+                '<w:type w:val="nextPage"/>'
+                '<w:pgSz w:w="12240" w:h="15840"/>'
+                '<w:pgMar w:left="720" w:right="720" w:top="720" '
+                'w:bottom="720"/>'
+                "</w:sectPr>"
+            )
+        )
+        doc.add_paragraph("WordA", style="List Bullet")
+        doc.add_paragraph("WordB", style="List Bullet")
+        carrier2 = doc.add_paragraph()
+        carrier2._p.get_or_add_pPr().append(
+            parse_xml(
+                f'<w:sectPr {nsdecls("w")}>'
+                '<w:type w:val="continuous"/>'
+                '<w:pgSz w:w="12240" w:h="15840"/>'
+                '<w:pgMar w:left="720" w:right="720" w:top="720" '
+                'w:bottom="720"/>'
+                '<w:cols w:num="2" w:space="288" w:equalWidth="1"/>'
+                "</w:sectPr>"
+            )
+        )
+        doc.add_paragraph("NEXT", style="Heading 1")
+        src = tmp_path / "cv.docx"
+        doc.save(src)
+
+        md = resume_docx.docx_to_markdown(src)
+        assert "{pagebreak}" in md
+        assert ":::cols 2" in md
+        assert md.rstrip().endswith("## NEXT") or "## NEXT" in md
+
+        data = resume_docx.markdown_to_docx(
+            md, src, neutral_donors=True
+        )
+        out = Document(io.BytesIO(data))
+        props = []
+        for para in out.paragraphs:
+            p_pr = para._p.pPr
+            if p_pr is None:
+                continue
+            sect = p_pr.find(qn("w:sectPr"))
+            if sect is not None:
+                props.append(resume_docx._sect_props_el(sect))
+        types = {(p["type"], p["cols"]) for p in props}
+        assert ("nextPage", 1) in types
+        assert ("continuous", 2) in types
+
+    def test_hr_shape_round_trip(self, tmp_path) -> None:
+        """{hr,c=…} markers regenerate the thin rule shape."""
+        import io
+
+        from docx.oxml.ns import qn
+
+        doc = Document()
+        doc.add_paragraph("Name")
+        doc.add_paragraph("SECTION", style="Heading 1")
+        p = doc.add_paragraph()
+        p._p.append(resume_docx._hr_run_element("A0A0A0"))
+        doc.add_paragraph("Body text")
+        src = tmp_path / "cv.docx"
+        doc.save(src)
+
+        md = resume_docx.docx_to_markdown(src)
+        assert "{hr,c=A0A0A0}" in md
+
+        data = resume_docx.markdown_to_docx(
+            md, src, neutral_donors=True
+        )
+        out = Document(io.BytesIO(data))
+        drawings = [
+            el
+            for para in out.paragraphs
+            for el in para._p.findall(f".//{qn('w:drawing')}")
+        ]
+        assert len(drawings) == 1
+
+    def test_markers_survive_donor_formatting(self, tmp_path) -> None:
+        """Tailored path (neutral_donors=False) parses the same
+        markers — links and section breaks carry over to generated
+        resumes, not just profile regen."""
+        import io
+
+        from docx.oxml.ns import qn
+
+        doc = Document()
+        doc.add_paragraph("Name")
+        doc.add_paragraph("SECTION", style="Heading 1")
+        src = tmp_path / "cv.docx"
+        doc.save(src)
+
+        md = (
+            "# Name\ncontact@x.com\n"
+            "## SECTION\n"
+            "See [our site](https://example.com) now\n"
+            "{pagebreak}\n"
+            ":::cols 2\n"
+            "- trait one\n- trait two\n"
+            ":::\n"
+            "## NEXT\nbody\n"
+        )
+        data = resume_docx.markdown_to_docx(md, src)
+        out = Document(io.BytesIO(data))
+        assert any(
+            el is not None
+            for para in out.paragraphs
+            for el in para._p.findall(f".//{qn('w:hyperlink')}")
+        )
+        sects = [
+            p._p.pPr.find(qn("w:sectPr"))
+            for p in out.paragraphs
+            if p._p.pPr is not None
+        ]
+        assert any(s is not None for s in sects)
+
     def test_markdown_endpoint_and_regenerate(
         self, client: TestClient, session: Session, resume_dir
     ) -> None:
