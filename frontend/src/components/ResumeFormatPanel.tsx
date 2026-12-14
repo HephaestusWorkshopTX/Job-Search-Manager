@@ -5,7 +5,13 @@ import type { FormatFinding } from '../types'
 /** Formatting check + normalize for the .docx master resume.
  *  Deterministic findings (mixed heading styles, manual bullets,
  *  body format drift) with per-finding and fix-all apply. */
-export function ResumeFormatPanel() {
+export function ResumeFormatPanel({
+  onApplied,
+}: {
+  /** Called after a normalize applies — the stored file changed, so
+   *  siblings like the page preview should reload. */
+  onApplied?: () => void
+}) {
   const [findings, setFindings] = useState<FormatFinding[] | null>(null)
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -41,6 +47,7 @@ export function ResumeFormatPanel() {
           ? 'Applied 1 fix'
           : `Applied ${res.applied} fixes`,
       )
+      onApplied?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fix failed')
     } finally {

@@ -275,7 +275,8 @@ def download_resume(session: Session = Depends(get_session)) -> Response:
         headers={
             "Content-Disposition": (
                 f'inline; filename="{filename}"'
-            )
+            ),
+            "Cache-Control": "no-store",
         },
     )
 
@@ -408,7 +409,8 @@ def resume_preview_docx(session: Session = Depends(get_session)) -> Response:
         content=data,
         media_type=resume_docx.DOCX_MIME,
         headers={
-            "Content-Disposition": 'inline; filename="resume-preview.docx"'
+            "Content-Disposition": 'inline; filename="resume-preview.docx"',
+            "Cache-Control": "no-store",
         },
     )
 

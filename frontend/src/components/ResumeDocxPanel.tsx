@@ -9,8 +9,12 @@ type Mode = 'preview' | 'edit'
  * both under the component-size convention. */
 export function ResumeDocxPanel({
   onChanged,
+  reloadKey = 0,
 }: {
   onChanged: (p: UserProfile) => void
+  /** Bump to re-render the preview after the stored file changes
+   *  outside this panel (upload, normalize, delete+re-upload). */
+  reloadKey?: number
 }) {
   const [mode, setMode] = useState<Mode>('preview')
   const [markdown, setMarkdown] = useState('')
@@ -31,7 +35,9 @@ export function ResumeDocxPanel({
     try {
       // preview.docx strips section/page-break semantics the renderer
       // can't express — the stored file keeps its real layout.
-      const response = await fetch(api.resumePreviewUrl())
+      const response = await fetch(api.resumePreviewUrl(), {
+        cache: 'no-store',
+      })
       if (!response.ok) throw new Error(`download failed (${response.status})`)
       const blob = await response.blob()
       const { renderAsync } = await import('docx-preview')
@@ -53,7 +59,7 @@ export function ResumeDocxPanel({
 
   useEffect(() => {
     if (mode === 'preview') void renderPreview()
-  }, [mode, refreshKey, renderPreview])
+  }, [mode, refreshKey, reloadKey, renderPreview])
 
   const startEdit = async () => {
     setLoading('edit')

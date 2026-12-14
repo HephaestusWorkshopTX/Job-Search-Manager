@@ -16,6 +16,7 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
   const [loaded, setLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [resumeTick, setResumeTick] = useState(0)
   const [showText, setShowText] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -37,6 +38,7 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
       const profile = await api.uploadResume(file)
       onUploaded(profile)
       setInfo(await api.getResume())
+      setResumeTick((t) => t + 1)
       setNotice(`Uploaded ${file.name}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed')
@@ -138,8 +140,11 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
           </div>
           {info?.filename?.toLowerCase().endsWith('.docx') && (
             <>
-              <ResumeDocxPanel onChanged={onUploaded} />
-              <ResumeFormatPanel />
+              <ResumeDocxPanel
+                onChanged={onUploaded}
+                reloadKey={resumeTick}
+              />
+              <ResumeFormatPanel onApplied={() => setResumeTick((t) => t + 1)} />
             </>
           )}
         </div>
