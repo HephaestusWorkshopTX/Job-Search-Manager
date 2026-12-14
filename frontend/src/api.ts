@@ -203,6 +203,8 @@ export const api = {
     return response.json() as Promise<UserProfile>
   },
   getResume: () => request<ResumeInfo>('/profile/resume'),
+  deleteResume: () =>
+    request<UserProfile>('/profile/resume', { method: 'DELETE' }),
   resumeDownloadUrl: () => '/api/profile/resume/download',
   resumePreviewUrl: () => '/api/profile/resume/preview.docx',
   resumeFormatReport: () =>

@@ -36,6 +36,7 @@ def resume_dir(tmp_path, monkeypatch):
     d.mkdir()
     _inconsistent_docx(d / "cv.docx")
     monkeypatch.setattr(resume_docx, "_RESUME_DIR", d)
+    monkeypatch.setattr("app.api.profile._RESUME_DIR", d)
     monkeypatch.setattr(
         "app.services.gmail.tokens.account_email", lambda: "me@x.com"
     )
@@ -465,6 +466,28 @@ class TestResumeMarkdown:
         assert "Later bullet" in texts
         # Body-level sectPr (page setup) survives.
         assert out.element.body.find(qn("w:sectPr")) is not None
+
+    def test_delete_resume_clears_file_and_fields(
+        self, client: TestClient, session: Session, resume_dir
+    ) -> None:
+        session.add(
+            UserProfile(
+                email="me@x.com",
+                resume_filename="cv.docx",
+                resume_text="some resume text",
+            )
+        )
+        session.commit()
+        resp = client.delete("/api/profile/resume")
+        assert resp.status_code == 200
+        profile = session.exec(select(UserProfile)).first()
+        session.refresh(profile)
+        assert profile.resume_filename is None
+        assert profile.resume_text is None
+        assert profile.resume_uploaded_at is None
+        assert not (resume_dir / "cv.docx").exists()
+        # Idempotent — deleting again is a no-op, not an error.
+        assert client.delete("/api/profile/resume").status_code == 200
 
     def test_regenerate_409_for_non_docx(
         self, client: TestClient, session: Session, resume_dir

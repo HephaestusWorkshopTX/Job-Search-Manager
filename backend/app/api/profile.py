@@ -280,6 +280,33 @@ def download_resume(session: Session = Depends(get_session)) -> Response:
     )
 
 
+@router.delete("/resume", response_model=ProfileRead)
+def delete_resume(session: Session = Depends(get_session)) -> UserProfile:
+    """Remove the stored master resume — file, extracted text, and
+    filename — and mark scored listings stale since the match inputs
+    changed. Idempotent: deleting with no resume is a no-op."""
+    profile = _profile_for_write(session)
+    filename = profile.resume_filename or ""
+    profile.resume_filename = None
+    profile.resume_text = None
+    profile.resume_uploaded_at = None
+    profile.updated_at = utcnow()
+    if filename:
+        safe = _SAFE_NAME_RE.sub("_", filename)[:120] or "resume"
+        try:
+            (_RESUME_DIR / safe).unlink()
+        except FileNotFoundError:
+            pass
+    for listing in session.exec(select(JobListing)).all():
+        if listing.score_version is not None:
+            listing.score_version = None
+            session.add(listing)
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    return profile
+
+
 @router.get("/resume/format-report")
 def resume_format_report(session: Session = Depends(get_session)) -> dict:
     """Formatting inconsistency findings for the master .docx resume —

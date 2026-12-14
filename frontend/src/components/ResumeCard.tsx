@@ -15,6 +15,7 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
   const [info, setInfo] = useState<ResumeInfo | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [showText, setShowText] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -42,6 +43,27 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const remove = async () => {
+    if (!info?.filename) return
+    if (!window.confirm(`Delete ${info.filename}? This removes the file and its extracted text.`)) {
+      return
+    }
+    setDeleting(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const profile = await api.deleteResume()
+      onUploaded(profile)
+      setInfo(await api.getResume())
+      setShowText(false)
+      setNotice('Resume deleted')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -73,6 +95,13 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
                   {showText ? 'hide text' : 'view extracted text'}
                 </button>
               )}
+              <button
+                onClick={() => void remove()}
+                disabled={deleting || uploading}
+                className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
+              >
+                {deleting ? 'Deleting…' : 'delete'}
+              </button>
             </div>
           ) : (
             <p className="text-sm text-neutral-400">No resume uploaded yet.</p>
