@@ -275,6 +275,25 @@ def docx_to_markdown(path: Path) -> str:
     return "\n".join(lines)
 
 
+def preview_bytes(path: Path) -> bytes:
+    """Copy of the docx sanitized for browser preview: mid-document
+    sectPr breaks (nextPage/continuous/column sections) and
+    pageBreakBefore flags removed so the renderer produces one flowing
+    document instead of phantom mostly-empty pages. The stored file is
+    untouched — this is a render-only derivative."""
+    doc = Document(str(path))
+    for para in doc.paragraphs:
+        p_pr = para._p.pPr
+        if p_pr is None:
+            continue
+        for tag in ("w:sectPr", "w:pageBreakBefore"):
+            for el in p_pr.findall(qn(tag)):
+                p_pr.remove(el)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
 def markdown_to_docx(md_text: str, template_path: Path) -> bytes:
     """Build a .docx from tailored Markdown, styled by the master
     resume template. Falls back to Normal styling for anything the

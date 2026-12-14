@@ -223,6 +223,47 @@ class TestResumeMarkdown:
         profile = session.exec(select(UserProfile)).first()
         assert "Built a thing" in (profile.resume_text or "")
 
+    def test_preview_bytes_strips_break_semantics(
+        self, tmp_path
+    ) -> None:
+        """Preview derivative removes mid-document sectPr and
+        pageBreakBefore so browser renderers produce one flowing
+        document; content and the body-level sectPr survive."""
+        from docx.oxml.ns import qn
+
+        doc = Document()
+        doc.add_paragraph("Name")
+        doc.add_paragraph("EXPERIENCE", style="Heading 1")
+        doc.add_paragraph("Role", style="Heading 2")
+        p = doc.add_paragraph()
+        p.add_run("Did a thing")
+        # Section break after para 2 + pageBreakBefore on a bullet.
+        sect = doc.add_paragraph()._p.get_or_add_pPr()
+        from docx.oxml import OxmlElement
+
+        sect.append(OxmlElement("w:sectPr"))
+        bullet = doc.add_paragraph("Later bullet", style="List Bullet")
+        bullet._p.get_or_add_pPr().append(OxmlElement("w:pageBreakBefore"))
+        src = tmp_path / "cv.docx"
+        doc.save(src)
+
+        import io
+
+        out = Document(io.BytesIO(resume_docx.preview_bytes(src)))
+        remaining = [
+            el
+            for para in out.paragraphs
+            for tag in ("w:sectPr", "w:pageBreakBefore")
+            for el in (
+                para._p.pPr.findall(qn(tag)) if para._p.pPr is not None else []
+            )
+        ]
+        assert remaining == []
+        texts = [p.text for p in out.paragraphs]
+        assert "Later bullet" in texts
+        # Body-level sectPr (page setup) survives.
+        assert out.element.body.find(qn("w:sectPr")) is not None
+
     def test_regenerate_409_for_non_docx(
         self, client: TestClient, session: Session, resume_dir
     ) -> None:

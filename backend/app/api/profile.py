@@ -354,6 +354,38 @@ def normalize_resume(
     return {"applied": applied, "findings": findings}
 
 
+@router.get("/resume/preview.docx")
+def resume_preview_docx(session: Session = Depends(get_session)) -> Response:
+    """Render-optimized copy of the master .docx for the in-profile
+    page preview — section/page-break semantics the browser renderer
+    can't express are stripped; the stored file is unchanged."""
+    profile = _profile_or_404(session)
+    from app.services import resume_docx
+
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Preview requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    try:
+        data = resume_docx.preview_bytes(template)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"preview render failed: {exc}"
+        ) from exc
+    return Response(
+        content=data,
+        media_type=resume_docx.DOCX_MIME,
+        headers={
+            "Content-Disposition": 'inline; filename="resume-preview.docx"'
+        },
+    )
+
+
 @router.get("/resume/markdown")
 def resume_markdown(session: Session = Depends(get_session)) -> dict:
     """The master .docx serialized to editable markdown — the profile

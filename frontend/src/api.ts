@@ -204,6 +204,7 @@ export const api = {
   },
   getResume: () => request<ResumeInfo>('/profile/resume'),
   resumeDownloadUrl: () => '/api/profile/resume/download',
+  resumePreviewUrl: () => '/api/profile/resume/preview.docx',
   resumeFormatReport: () =>
     request<{ is_docx: boolean; findings: FormatFinding[] }>(
       '/profile/resume/format-report',

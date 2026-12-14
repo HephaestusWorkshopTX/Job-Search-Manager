@@ -29,7 +29,9 @@ export function ResumeDocxPanel({
     setLoading('preview')
     setError(null)
     try {
-      const response = await fetch(api.resumeDownloadUrl())
+      // preview.docx strips section/page-break semantics the renderer
+      // can't express — the stored file keeps its real layout.
+      const response = await fetch(api.resumePreviewUrl())
       if (!response.ok) throw new Error(`download failed (${response.status})`)
       const blob = await response.blob()
       const { renderAsync } = await import('docx-preview')
