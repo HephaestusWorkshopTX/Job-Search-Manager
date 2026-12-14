@@ -129,13 +129,25 @@ def _collect_donors(doc: Document) -> dict:
     ]
     plain = [p for p in body_candidates if not _all_bold(p)]
     body = (plain or body_candidates or [None])[0]
-    return {
+    donors = {
         "header_donors": [_donor(p) for p in header],
         "heading_donor": _donor(heading),
         "bullet_donor": _donor(bullet),
         "body_donor": _donor(body),
         "numpr_xml": numpr_xml,
     }
+    # Bullet/body emphasis comes from markdown **/* markers, not the
+    # donor run — a bold first bullet (e.g. a traits list) would
+    # otherwise leak bold into every generated run. Header/heading
+    # donors keep their emphasis: it IS their formatting.
+    for key in ("bullet_donor", "body_donor"):
+        style, rpr = donors[key]
+        if rpr is not None:
+            for tag in ("w:b", "w:bCs", "w:i", "w:iCs"):
+                for el in rpr.findall(qn(tag)):
+                    rpr.remove(el)
+            donors[key] = (style, rpr)
+    return donors
 
 
 def _md_blocks(md_text: str):
@@ -194,6 +206,73 @@ def _add_runs(para, text: str, rpr_xml) -> None:
         pos = match.end()
     if pos < len(text):
         styled_run(text[pos:])
+
+
+def _para_markdown(para) -> str:
+    """Paragraph text with bold/italic runs wrapped in markdown markers,
+    preserving intra-line emphasis (e.g. a bold job title followed by a
+    plain ' • Org • Date' tail). Adjacent runs with identical emphasis
+    are merged so '**In****tegration**' doesn't appear."""
+    # Collapse to (text, bold, italic) segments first.
+    segments: list[list] = []
+    for run in para.runs:
+        if not segments or segments[-1][1:] != [
+            bool(run.bold),
+            bool(run.italic),
+        ]:
+            segments.append([run.text, bool(run.bold), bool(run.italic)])
+        else:
+            segments[-1][0] += run.text
+    parts: list[str] = []
+    for raw, bold, italic in segments:
+        if not raw.strip():
+            if raw:
+                parts.append(raw)
+            continue
+        lead = raw[: len(raw) - len(raw.lstrip())]
+        trail = raw[len(raw.rstrip()):]
+        core = raw.strip()
+        if bold:
+            core = f"**{core}**"
+        if italic:
+            core = f"*{core}*"
+        parts.append(lead + core + trail)
+    return "".join(parts).strip()
+
+
+def docx_to_markdown(path: Path) -> str:
+    """Serialize a .docx resume into the markdown dialect
+    markdown_to_docx() consumes: '# ' title, '## ' sections, '- '
+    bullets, '**'/'*' inline emphasis. Used by the profile-page editor
+    so hand edits round-trip back into a formatted .docx."""
+    doc = Document(str(path))
+    paras = [p for p in doc.paragraphs if p.text.strip()]
+    first_heading = next(
+        (i for i, p in enumerate(paras) if _is_heading_paragraph(p)),
+        len(paras),
+    )
+    lines: list[str] = []
+    for i, para in enumerate(paras):
+        structural = i < first_heading or _is_heading_paragraph(para)
+        # Title/heading lines take their emphasis from the donor style —
+        # emit plain text so '**' markers don't nest inside '# '/'## '.
+        text = (
+            para.text.strip() if structural else _para_markdown(para)
+        )
+        if not text:
+            continue
+        if i < first_heading:
+            # Header block: first line is the name/title, rest are
+            # contact/tagline lines — markdown_to_docx maps them
+            # positionally onto the template's header donors.
+            lines.append(f"# {text}" if i == 0 else text)
+        elif _is_heading_paragraph(para):
+            lines.append(f"## {text}")
+        elif _is_bullet_paragraph(para):
+            lines.append(f"- {text}")
+        else:
+            lines.append(text)
+    return "\n".join(lines)
 
 
 def markdown_to_docx(md_text: str, template_path: Path) -> bytes:

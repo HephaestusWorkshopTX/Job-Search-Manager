@@ -7,7 +7,7 @@ import pytest
 from docx import Document
 from docx.shared import Pt, RGBColor
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.models import UserProfile
 from app.services import resume_docx, resume_format
@@ -167,3 +167,70 @@ class TestFormatEndpoints:
             "/api/profile/resume/normalize", json={"fix_ids": ["nope"]}
         )
         assert resp.status_code == 422
+
+
+class TestResumeMarkdown:
+    def test_docx_to_markdown_preserves_structure(
+        self, resume_dir
+    ) -> None:
+        md = resume_docx.docx_to_markdown(resume_dir / "cv.docx")
+        assert md.startswith("# Alex Rivera")
+        assert "## EXPERIENCE" in md
+        assert "- Built things" in md
+        assert "**Role One**" in md
+        assert "Drifted body line" in md
+
+    def test_markdown_round_trip_regenerates_docx(
+        self, tmp_path
+    ) -> None:
+        template = tmp_path / "tpl.docx"
+        _inconsistent_docx(template)
+        md = resume_docx.docx_to_markdown(template)
+        edited = md.replace("Built things", "Shipped a pipeline")
+        data = resume_docx.markdown_to_docx(edited, template)
+        out = tmp_path / "out.docx"
+        out.write_bytes(data)
+        md2 = resume_docx.docx_to_markdown(out)
+        assert "Shipped a pipeline" in md2
+        assert "## EXPERIENCE" in md2
+
+    def test_markdown_endpoint_and_regenerate(
+        self, client: TestClient, session: Session, resume_dir
+    ) -> None:
+        session.add(
+            UserProfile(email="me@x.com", resume_filename="cv.docx")
+        )
+        session.commit()
+        resp = client.get("/api/profile/resume/markdown")
+        assert resp.status_code == 200
+        assert "## EXPERIENCE" in resp.json()["markdown"]
+
+        resp = client.post(
+            "/api/profile/resume/regenerate",
+            json={
+                "markdown": (
+                    "# New Name\n\ncontact@x.com\n\n"
+                    "## EXPERIENCE\n- Built a thing\n"
+                )
+            },
+        )
+        assert resp.status_code == 200
+        # File rewritten — markdown export reflects the edit.
+        md = client.get("/api/profile/resume/markdown").json()["markdown"]
+        assert "New Name" in md
+        assert "Built a thing" in md
+        # resume_text re-extracted for matching.
+        profile = session.exec(select(UserProfile)).first()
+        assert "Built a thing" in (profile.resume_text or "")
+
+    def test_regenerate_409_for_non_docx(
+        self, client: TestClient, session: Session, resume_dir
+    ) -> None:
+        session.add(
+            UserProfile(email="me@x.com", resume_filename="cv.pdf")
+        )
+        session.commit()
+        resp = client.post(
+            "/api/profile/resume/regenerate", json={"markdown": "# X"}
+        )
+        assert resp.status_code == 409

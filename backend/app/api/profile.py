@@ -25,6 +25,7 @@ from app.models import (
     NormalizeIn,
     ProfileRead,
     ProfileUpdate,
+    ResumeMarkdownIn,
     ResumeRead,
     UserProfile,
     utcnow,
@@ -351,6 +352,79 @@ def normalize_resume(
 
     findings = resume_format.analyze_docx(template)
     return {"applied": applied, "findings": findings}
+
+
+@router.get("/resume/markdown")
+def resume_markdown(session: Session = Depends(get_session)) -> dict:
+    """The master .docx serialized to editable markdown — the profile
+    page's resume editor round-trips through this."""
+    profile = _profile_or_404(session)
+    from app.services import resume_docx
+
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Markdown editing requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    try:
+        markdown = resume_docx.docx_to_markdown(template)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"markdown export failed: {exc}"
+        ) from exc
+    return {"markdown": markdown}
+
+
+@router.post("/resume/regenerate", response_model=ProfileRead)
+def regenerate_resume(
+    payload: ResumeMarkdownIn, session: Session = Depends(get_session)
+) -> UserProfile:
+    """Rebuild the master .docx from hand-edited markdown (styled by the
+    current file's own donors), then re-extract resume_text so matching
+    sees the new content."""
+    profile = _profile_for_write(session)
+    from app.services import resume_docx
+
+    markdown = payload.markdown.strip()
+    if not markdown:
+        raise HTTPException(status_code=422, detail="markdown is empty")
+    if len(markdown) > 200_000:
+        raise HTTPException(status_code=422, detail="markdown too large")
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Regeneration requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    try:
+        data = resume_docx.markdown_to_docx(markdown, template)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"docx regeneration failed: {exc}"
+        ) from exc
+
+    template.write_bytes(data)
+    old_text = profile.resume_text
+    try:
+        profile.resume_text = extract_resume_text(
+            profile.resume_filename or "resume.docx", data
+        )
+    except ValueError:
+        pass  # keep prior extracted text if re-parse fails
+    profile.updated_at = utcnow()
+    if profile.resume_text != old_text:
+        _mark_scores_stale(session)
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    return profile
 
 
 def _mask_key(key: str) -> str:

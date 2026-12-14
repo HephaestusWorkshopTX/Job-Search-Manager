@@ -213,6 +213,13 @@ export const api = {
       '/profile/resume/normalize',
       { method: 'POST', body: JSON.stringify({ fix_ids }) },
     ),
+  resumeMarkdown: () =>
+    request<{ markdown: string }>('/profile/resume/markdown'),
+  regenerateResume: (markdown: string) =>
+    request<UserProfile>('/profile/resume/regenerate', {
+      method: 'POST',
+      body: JSON.stringify({ markdown }),
+    }),
 
   listMaterials: (opts?: { kind?: MaterialKind; q?: string }) => {
     const params = new URLSearchParams()
