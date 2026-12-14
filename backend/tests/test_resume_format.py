@@ -174,7 +174,7 @@ class TestResumeMarkdown:
         self, resume_dir
     ) -> None:
         md = resume_docx.docx_to_markdown(resume_dir / "cv.docx")
-        assert md.startswith("# Alex Rivera")
+        assert md.startswith("# **Alex Rivera**")
         assert "## EXPERIENCE" in md
         assert "- Built things" in md
         assert "**Role One**" in md
@@ -193,6 +193,35 @@ class TestResumeMarkdown:
         md2 = resume_docx.docx_to_markdown(out)
         assert "Shipped a pipeline" in md2
         assert "## EXPERIENCE" in md2
+
+    def test_attr_spans_preserve_run_format(
+        self, tmp_path
+    ) -> None:
+        """{s=,f=,c=}…{/} markers round-trip run color/size/font through
+        neutral-donor regeneration — the skills-section case where a
+        paragraph style's own format differs from the runs'."""
+        doc = Document()
+        doc.add_paragraph("Name")
+        doc.add_paragraph("EXPERIENCE", style="Heading 1")
+        p = doc.add_paragraph("Teal label line", style="Heading 1")
+        run = p.runs[0]
+        run.font.size = Pt(10)
+        run.font.color.rgb = RGBColor(0x04, 0x90, 0x93)
+        src = tmp_path / "cv.docx"
+        doc.save(src)
+
+        md = resume_docx.docx_to_markdown(src)
+        assert "{s=10,c=049093}" in md or "c=049093" in md
+        data = resume_docx.markdown_to_docx(
+            md, src, neutral_donors=True
+        )
+        out = Document(__import__("io").BytesIO(data))
+        para = next(
+            p for p in out.paragraphs if "Teal label" in p.text
+        )
+        run = para.runs[0]
+        assert run.font.size is not None and run.font.size.pt == 10
+        assert str(run.font.color.rgb) == "049093"
 
     def test_markdown_endpoint_and_regenerate(
         self, client: TestClient, session: Session, resume_dir

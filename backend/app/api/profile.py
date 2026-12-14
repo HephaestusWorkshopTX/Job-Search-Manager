@@ -436,7 +436,9 @@ def regenerate_resume(
             ),
         )
     try:
-        data = resume_docx.markdown_to_docx(markdown, template)
+        data = resume_docx.markdown_to_docx(
+            markdown, template, neutral_donors=True
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"docx regeneration failed: {exc}"

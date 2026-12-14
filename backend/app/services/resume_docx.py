@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from docx import Document
 from docx.oxml.ns import qn
+from docx.shared import Pt, RGBColor
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.models import UserProfile
@@ -33,6 +34,11 @@ _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
 _SECTION_RE = re.compile(r"^#{2,6}\s")
 _BULLET_RE = re.compile(r"^\s*[-*•]\s+(.*\S)\s*$")
 _INLINE_MD_RE = re.compile(r"(\*\*.+?\*\*|\*[^*\n]+?\*)")
+# Run-format attr spans emitted by docx_to_markdown: {s=10,f=Overlock,
+# c=049093}…{/}. Only properties set AND differing from the dominant
+# body format are serialized; colors are always marked.
+_ATTR_SPAN_RE = re.compile(r"\{([^{}]+)\}(.*?)\{/}")
+_ATTR_RE = re.compile(r"([a-z])=([^,]+)")
 
 
 def template_path(profile: "UserProfile | None") -> Path | None:
@@ -162,6 +168,9 @@ def _md_blocks(md_text: str):
     for i, raw in enumerate(lines):
         line = raw.strip()
         if not line:
+            # Blank lines become empty paragraphs — vertical spacing
+            # the user controls explicitly in the editor.
+            yield ("body", "")
             continue
         heading = _HEADING_RE.match(line)
         if heading:
@@ -177,54 +186,127 @@ def _md_blocks(md_text: str):
             yield ("body", line)
 
 
+def _parse_attrs(spec: str) -> dict | None:
+    """'{s=10,f=Overlock,c=049093}' → {'size':10.0,'name':…,'color':…}.
+    Unknown keys invalidate the whole span (markers dropped, text kept)."""
+    attrs: dict = {}
+    for m in _ATTR_RE.finditer(spec):
+        key, value = m.group(1), m.group(2)
+        if key == "s":
+            try:
+                attrs["size"] = float(value)
+            except ValueError:
+                return None
+        elif key == "f":
+            attrs["name"] = value
+        elif key == "c":
+            attrs["color"] = value
+        else:
+            return None
+    return attrs or None
+
+
 def _add_runs(para, text: str, rpr_xml) -> None:
-    """Minimal inline markdown: **bold** and *italic* become real runs.
-    Every generated run inherits the donor's direct formatting (color,
-    size, font) via a deepcopy of its rPr, inserted before any
-    markdown-driven overrides."""
+    """Minimal inline markdown: **bold**, *italic*, and {…}…{/} run-
+    format attr spans. Every generated run inherits the donor's direct
+    formatting (color, size, font) via a deepcopy of its rPr, inserted
+    before any markdown-driven overrides."""
 
     def styled_run(content: str, bold: bool | None = None,
-                   italic: bool | None = None):
+                   italic: bool | None = None, attrs: dict | None = None):
         run = para.add_run(content)
         if rpr_xml is not None:
             run._r.insert(0, copy.deepcopy(rpr_xml))
+        if attrs:
+            if attrs.get("size") is not None:
+                run.font.size = Pt(attrs["size"])
+            if attrs.get("name"):
+                run.font.name = attrs["name"]
+            if attrs.get("color"):
+                try:
+                    run.font.color.rgb = RGBColor.from_string(
+                        attrs["color"]
+                    )
+                except (ValueError, AttributeError):
+                    pass
         if bold is not None:
             run.bold = bold
         if italic is not None:
             run.italic = italic
         return run
 
+    def emit(segment: str, attrs: dict | None) -> None:
+        pos = 0
+        for match in _INLINE_MD_RE.finditer(segment):
+            if match.start() > pos:
+                styled_run(segment[pos:match.start()], attrs=attrs)
+            token = match.group(0)
+            if token.startswith("**"):
+                styled_run(token[2:-2], bold=True, attrs=attrs)
+            else:
+                styled_run(token[1:-1], italic=True, attrs=attrs)
+            pos = match.end()
+        if pos < len(segment):
+            styled_run(segment[pos:], attrs=attrs)
+
     pos = 0
-    for match in _INLINE_MD_RE.finditer(text):
+    for match in _ATTR_SPAN_RE.finditer(text):
         if match.start() > pos:
-            styled_run(text[pos:match.start()])
-        token = match.group(0)
-        if token.startswith("**"):
-            styled_run(token[2:-2], bold=True)
-        else:
-            styled_run(token[1:-1], italic=True)
+            emit(text[pos:match.start()], None)
+        emit(match.group(2), _parse_attrs(match.group(1)))
         pos = match.end()
     if pos < len(text):
-        styled_run(text[pos:])
+        emit(text[pos:], None)
+
+
+def _run_format(run) -> tuple:
+    """(size_pt, font_name, color_hex) direct run formatting."""
+    font = run.font
+    size = font.size.pt if font.size else None
+    name = font.name
+    try:
+        color = font.color.rgb
+    except Exception:  # theme colors etc. — treat as unset
+        color = None
+    return (size, name, str(color) if color else None)
+
+
+def _style_format(para) -> tuple:
+    """(size_pt, font_name, color_hex) declared by the paragraph's
+    style — the baseline unmarked runs inherit under neutral donors."""
+    font = para.style.font if para.style is not None else None
+    if font is None:
+        return (None, None, None)
+    size = font.size.pt if font.size else None
+    name = font.name
+    try:
+        color = font.color.rgb
+    except Exception:
+        color = None
+    return (size, name, str(color) if color else None)
 
 
 def _para_markdown(para) -> str:
-    """Paragraph text with bold/italic runs wrapped in markdown markers,
-    preserving intra-line emphasis (e.g. a bold job title followed by a
-    plain ' • Org • Date' tail). Adjacent runs with identical emphasis
-    are merged so '**In****tegration**' doesn't appear."""
-    # Collapse to (text, bold, italic) segments first.
+    """Paragraph text with run formatting wrapped in markdown markers:
+    '**' bold, '*' italic, and '{s=…,f=…,c=…}…{/}' attr spans for
+    size/font/color that differ from the paragraph style's own format
+    (colors are always marked when set — they carry the accent
+    styling). Adjacent runs with identical formatting are merged."""
+    base_size, base_font, base_color = _style_format(para)
+    # Collapse to (text, bold, italic, size, name, color) segments.
     segments: list[list] = []
     for run in para.runs:
-        if not segments or segments[-1][1:] != [
+        key = [
             bool(run.bold),
             bool(run.italic),
-        ]:
-            segments.append([run.text, bool(run.bold), bool(run.italic)])
+            *_run_format(run),
+        ]
+        if not segments or segments[-1][1:] != key:
+            segments.append([run.text] + key)
         else:
             segments[-1][0] += run.text
     parts: list[str] = []
-    for raw, bold, italic in segments:
+    for raw, bold, italic, size, name, color in segments:
         if not raw.strip():
             if raw:
                 parts.append(raw)
@@ -236,6 +318,15 @@ def _para_markdown(para) -> str:
             core = f"**{core}**"
         if italic:
             core = f"*{core}*"
+        attrs = []
+        if size is not None and size != base_size:
+            attrs.append(f"s={size:g}")
+        if name is not None and name != base_font:
+            attrs.append(f"f={name}")
+        if color is not None and color != base_color:
+            attrs.append(f"c={color}")
+        if attrs:
+            core = "{" + ",".join(attrs) + "}" + core + "{/}"
         parts.append(lead + core + trail)
     return "".join(parts).strip()
 
@@ -246,26 +337,29 @@ def docx_to_markdown(path: Path) -> str:
     bullets, '**'/'*' inline emphasis. Used by the profile-page editor
     so hand edits round-trip back into a formatted .docx."""
     doc = Document(str(path))
-    paras = [p for p in doc.paragraphs if p.text.strip()]
+    paras = doc.paragraphs
     first_heading = next(
         (i for i, p in enumerate(paras) if _is_heading_paragraph(p)),
         len(paras),
     )
     lines: list[str] = []
+    titled = False
     for i, para in enumerate(paras):
-        structural = i < first_heading or _is_heading_paragraph(para)
-        # Title/heading lines take their emphasis from the donor style —
-        # emit plain text so '**' markers don't nest inside '# '/'## '.
-        text = (
-            para.text.strip() if structural else _para_markdown(para)
-        )
+        text = _para_markdown(para)
         if not text:
+            # Empty paragraphs export as blank lines so manually-added
+            # spacing survives the markdown round-trip.
+            lines.append("")
             continue
         if i < first_heading:
             # Header block: first line is the name/title, rest are
             # contact/tagline lines — markdown_to_docx maps them
             # positionally onto the template's header donors.
-            lines.append(f"# {text}" if i == 0 else text)
+            if not titled:
+                lines.append(f"# {text}")
+                titled = True
+            else:
+                lines.append(text)
         elif _is_heading_paragraph(para):
             lines.append(f"## {text}")
         elif _is_bullet_paragraph(para):
@@ -294,12 +388,26 @@ def preview_bytes(path: Path) -> bytes:
     return buf.getvalue()
 
 
-def markdown_to_docx(md_text: str, template_path: Path) -> bytes:
+def markdown_to_docx(
+    md_text: str, template_path: Path, neutral_donors: bool = False
+) -> bytes:
     """Build a .docx from tailored Markdown, styled by the master
     resume template. Falls back to Normal styling for anything the
-    template can't donate."""
+    template can't donate.
+
+    neutral_donors=True drops every donor's direct run formatting so
+    paragraph styles plus markdown markers ('**', '*', '{…}…{/}') are
+    the sole source of run appearance — used by the profile resume
+    editor where docx_to_markdown emitted full-fidelity markers."""
     tpl = Document(str(template_path))
     donors = _collect_donors(tpl)
+    if neutral_donors:
+        donors["header_donors"] = [
+            (style, None) for style, _rpr in donors["header_donors"]
+        ]
+        for key in ("heading_donor", "bullet_donor", "body_donor"):
+            style, _rpr = donors[key]
+            donors[key] = (style, None)
 
     # Wipe the template body (keep sectPr so page setup survives) and
     # any tables — tailored content is rebuilt from markdown blocks.
