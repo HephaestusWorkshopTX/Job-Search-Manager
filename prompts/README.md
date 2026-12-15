@@ -1,26 +1,35 @@
 # Prompt library
 
-LLM prompt templates for job-search workflows, extracted from
-`ChatGPT Prompt template update 09 15 2026.pdf`. These are the knowledge files a
-future AI service (`backend/app/services/ai/`) will load when generating
-company briefs, resume analyses, cover letters, interview prep, etc.
+LLM prompt templates loaded by `backend/app/services/ai/prompts.py` (or kept as
+reference templates for upcoming workflows). Override the directory at runtime
+with `PROMPTS_DIR`.
 
 ## Conventions
 
-- `{placeholder}` marks user-supplied input; `[bracketed]` marks optional input.
-- Each file lists the template name, purpose, and the prompt body.
-- An LLM call should always supply: task, context (resume/profile, job
-  description), format, and tone — the six prompt components from the source doc.
+- `{placeholder}` marks runtime-substituted input; `[bracketed]` marks optional
+  input.
+- Each file lists the template purpose and prompt body.
+- Active templates are loaded by filename stem via `load_prompt("<stem>")`.
 
-## Index
+## Active templates (loaded by `services/ai/`)
+
+| File | Used by | Covers |
+| --- | --- | --- |
+| `job-requirements.md` | `services/jobsources/requirements.py` | Extract structured requirements & skills from a job description |
+| `location-filter.md` | `services/jobsources/location_llm.py` | Evaluate listing location against candidate location targets |
+| `role-filter.md` | `services/jobsources/role_llm.py` | Evaluate listing role fit against candidate role preferences |
+| `resume-match.md` | `services/ai/analysis.py` | Match report comparing master resume against a job listing |
+| `tailored-plan.md` | `services/ai/tailor.py` | Plan targeted resume edits and structural adjustments for a listing |
+| `tailored-resume.md` | `services/ai/tailor.py` | Generate tailored resume markdown from approved plan edits |
+
+## Reference templates (staged for future features)
 
 | File | Covers |
 | --- | --- |
-| `company-research.md` | Company brief, historic growth, SWOT, industry trends, PE firms |
+| `company-research.md` | Company brief, historic growth, SWOT, industry trends |
 | `resume.md` | Bullet rewrites, gap analysis, headline alignment, skill keyword counts, summary |
 | `cover-letter.md` | Tailored cover letter (≤275 words) |
 | `linkedin.md` | About section, open-to-work post, skills alignment |
 | `interview.md` | Common questions, answer drafting, mock interviewer, coach, STAR stories |
 | `networking.md` | Discovery call prep, meeting-chat extraction, personal branding |
 | `salary.md` | BLS salary/role lookup |
-| `onboarding.md` | First-90-days plan |

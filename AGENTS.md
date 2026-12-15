@@ -44,24 +44,22 @@ extend it.
 
 - API routers in `backend/app/api/`; domain models + enums in
   `backend/app/models.py`; DB engine/session in `backend/app/db.py`.
-- `Application` is the spine entity — threads, listings, and future AI
-  artifacts link to it.
+- `Application` is the spine entity — threads, listings, and AI artifacts link
+  to it.
 - Frontend: types in `src/types.ts`, fetch wrapper in `src/api.ts`, data hooks
   in `src/hooks/`, views in `src/views/`. Keep components focused (~150–250
   lines for reusable components, ~300 lines for views; split when a file mixes
   distinct responsibilities); no `any`.
-- Every async control shows pending + settled (success/error) state — see
-  workspace `ui-interaction-feedback.md`.
+- Every async control shows pending + settled (success/error) state.
 - SQLite DB and `data/` are gitignored runtime state; never commit `.env`,
   `.pii-blocklist`, or `archive/legacy-cli/res/config.json` contents (may hold
   keys or personal settings). Enable the repo pre-commit PII hook locally with
   `git config core.hooksPath .githooks`.
-- LLM prompt templates live in `prompts/` — the future `services/ai/` layer
-  loads them; keep `{placeholder}` convention.
+- LLM prompt templates live in `prompts/` and are loaded by
+  `backend/app/services/ai/prompts.py`; keep `{placeholder}` convention.
 
 ## Agent rules
 
 Project rules live in `.agents/rules/` (canonical) with symlinks in
 `.devin/rules/`, `.cursor/rules/`, and `.cline/rules/` — edit only
-`.agents/rules/`. Workspace-global rules are in the parent
-`Projects/.agents/rules/`.
+`.agents/rules/`.

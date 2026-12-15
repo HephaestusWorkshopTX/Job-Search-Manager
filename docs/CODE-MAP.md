@@ -4,39 +4,39 @@
 
 | Concern | Path | Symbols |
 | --- | --- | --- |
-| App entry / SPA mount | `main.py` | `app`, `lifespan`, `health`, `WEB_DIR` |
-| DB engine/session | `db.py` | `engine`, `init_db`, `get_session`, `DATABASE_URL` |
-| Domain models | `models.py` | `Application`, `JobListing` (+`tracked_org_id`), `Thread` (+`match_score`/`needs_review`/`review_verdict`), `Message`, `SyncState`, `TrackedOrg` (+`careers_url`), enums, schemas |
+| App entry / SPA mount | `main.py` | `.env` loader, `app`, `lifespan`, `health`, `WEB_DIR` |
+| DB engine/session | `db.py` | `DATA_DIR`, `engine`, `init_db`, `get_session`, `DATABASE_URL` |
+| Domain models | `models.py` | `Application`, `JobListing`, `Thread`, `Message`, `SyncState`, `TrackedOrg`, `BlockedSender`, `UserProfile`, `ApplicationMaterial`, enums, schemas |
 | Applications API | `api/applications.py` | `list_applications`, `create_application`, `get_application`, `update_application`, `delete_application` |
-| Threads API | `api/threads.py` | `list_threads`, `get_thread`, `update_thread` (link/unlink), `list_messages` |
-| Gmail API | `api/gmail.py` | `gmail_auth_url`, `gmail_callback`, `gmail_status`, `gmail_sync_now`, `gmail_configured` |
-| Tracked orgs API | `api/tracked_orgs.py` | `list_tracked_orgs`, `create_tracked_org`, `update_tracked_org`, `delete_tracked_org` |
-| Listings API | `api/listings.py` | `list_listings`, `poll_now`, `save/unsave/restore/dismiss`, `tailor_listing_resume`, `update_listing_resume`, `listing_resume_pdf/docx` |
+| Blocked senders API | `api/blocked.py` | `list_blocked_senders`, `create_blocked_sender`, `delete_blocked_sender` |
+| Threads API | `api/threads.py` | `list_threads`, `get_thread`, `update_thread` (link/unlink/review), `list_messages` |
+| Gmail API | `api/gmail.py` | `gmail_auth_url`, `gmail_callback`, `gmail_status`, `gmail_disconnect`, `get/update_gmail_credentials`, `gmail_sync_now` |
+| Settings API | `api/settings.py` | `read_scheduler_settings`, `update_scheduler_settings`, `reset_scheduler_settings` |
+| Tracked orgs API | `api/tracked_orgs.py` | `list_tracked_orgs`, `create_tracked_org`, `update_tracked_org`, `delete_tracked_org`, `discover_careers` |
+| Listings API | `api/listings.py` | `list_listings`, `poll_now`, `score_listings`, `enrich_listings`, `analyze_listing`, `save/unsave/restore/dismiss`, `tailor_listing_resume`, `update_listing_resume`, `listing_resume_pdf/docx` |
 | Materials API | `api/materials.py` | `list_materials`, `create_material`, `upload_materials`, `get/update/delete_material` |
-| Profile API | `api/profile.py` | `get/upsert_profile`, `add/remove_missing_skill`, `add/remove_confirmed_skill`, `upload_resume`, `get/download_resume`, `get/save_llm_settings` |
-| Career-platform adapters | `services/jobsources/` | `registry.detect_adapter`, adapters: `workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`; `poller.poll_all`/`poll_org`/`upsert_listing` |
-| Style-reference retrieval | `services/material_refs.py` | `style_references` (past materials → prompt block for tailored docs) |
-| Docx resume tools | `services/resume_docx.py`, `services/resume_format.py` | `markdown_to_docx`/`template_path`, `analyze_docx`/`apply_fixes` (format check + normalize) |
-| Scheduler | `scheduler.py` | `start_scheduler`, `stop_scheduler` (interval Gmail sync) |
-| Gmail — OAuth tokens | `services/gmail/tokens.py` | `build_auth_url`, `complete_authorization`, `get_access_token`, `is_connected` |
-| Gmail — REST client | `services/gmail/client.py` | `GmailClient`, `parse_message`, `extract_email_address`, `HistoryExpiredError` |
-| Gmail — classification | `services/gmail/rules.py` | `classify_sender`, `is_job_related` (keyword + watched-domain rules), `sender_domain_labels`, `normalize_company_name`, `normalize_domain` |
-| Gmail — auto-link | `services/gmail/linking.py` | `suggest_application` |
-| Gmail — sync | `services/gmail/sync.py` | `run_sync`, `SyncStats`, `BOOTSTRAP_QUERY` |
-| Tests | `tests/` | `conftest.py` (fresh SQLite per test), `test_applications.py`, `test_gmail_rules.py`, `test_gmail_linking.py`, `test_gmail_sync.py` |
+| Profile API | `api/profile.py` | `get/upsert_profile`, `add/remove_missing_skill`, `add/remove_confirmed_skill`, `upload_resume`, `get/download/edit/format_resume`, `get/save_llm_settings` |
+| AI / LLM services | `services/ai/` | `client.py` (failover chain + provider config), `prompts.py`, `embeddings.py`, `analysis.py`, `tailor.py` |
+| Career-platform adapters | `services/jobsources/` | `registry.detect_adapter`, adapters: `workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `adp`, `rippling`, `clinchtalent`; `poller.py`, `scoring.py`, `location.py`, `role.py`, `salary.py`, `seniority.py`, `requirements.py`, `discover.py` |
+| Resume & material tools | `services/` | `resume.py`, `resume_docx.py`, `resume_format.py`, `resume_pdf.py`, `material_refs.py`, `text.py` |
+| Scheduler | `scheduler.py` | `start_scheduler`, `stop_scheduler`, `reschedule`, `get/save_scheduler_settings` (live Gmail sync + career-site polling) |
+| Gmail services | `services/gmail/` | `tokens.py` (OAuth tokens + UI credentials + disconnect), `client.py`, `rules.py`, `linking.py`, `sync.py` |
+| Tests | `tests/` | `conftest.py` (fresh SQLite per test), `test_properties.py` (Hypothesis), `test_applications.py`, `test_gmail_*.py`, `test_listing_actions.py`, `test_settings.py`, `test_resume*.py`, `test_tailor.py`, `test_materials.py`, etc. |
 
 ## Frontend (`frontend/src/`)
 
 | Concern | Path | Symbols |
 | --- | --- | --- |
-| API client | `api.ts` | `api.listApplications`, `api.createApplication`, `api.updateApplication`, `api.deleteApplication`, `api.listThreads`, `api.listMessages`, `api.listTrackedOrgs`, `api.createTrackedOrg`, `api.deleteTrackedOrg`, `api.gmail*` |
-| Shared types | `types.ts` | `Application`, `Thread`, `Message`, stage/source unions |
-| Data hook | `hooks/useApplications.ts` | `useApplications` |
-| Badges | `components/badges.tsx` | `StageBadge`, `SourceBadge`, `STAGE_ORDER` |
-| Gmail controls | `components/GmailBar.tsx` | `GmailBar` (connect / status / sync-now) |
-| Tracked orgs panel | `components/TrackedOrgs.tsx` | `TrackedOrgs` (watchlist CRUD + optional pipeline entry) |
-| Views | `views/` | `DashboardView`, `PipelineView`, `InboxView`, `JobsView`, `MaterialsView`, `ProfileView`, `SettingsView` |
+| API client | `api.ts` | `api.*` (applications, threads, gmail, credentials, scheduler, trackedOrgs, listings, materials, profile, resume, llm, blockedSenders) |
+| Shared types | `types.ts` | `Application`, `JobListing`, `Thread`, `Message`, `TrackedOrg`, `UserProfile`, `ApplicationMaterial`, `LLMSettings`, `GmailCredentialsSummary`, `SchedulerSettings`, etc. |
+| Data hooks | `hooks/` | `useApplications.ts`, `useResumeFingerprint.ts` |
+| Badges & card helpers | `components/` | `badges.tsx`, `badge-constants.ts`, `jobcard.tsx`, `jobcard-utils.ts`, `Logo.tsx` |
+| Gmail & Settings UI | `components/` | `GmailBar.tsx`, `GmailSettingsCard.tsx`, `SchedulerSettings.tsx`, `LlmProviders.tsx`, `BlockedSenders.tsx` |
+| Profile & Resume UI | `components/` | `ProfileCard.tsx`, `profile-fields.tsx`, `location-targets.tsx`, `location-targets-model.ts`, `TrackedOrgs.tsx`, `ResumeCard.tsx`, `ResumeDocxPanel.tsx`, `ResumeFormatPanel.tsx` |
+| Listing detail & match | `components/` | `ListingDetail.tsx`, `MatchReport.tsx` |
+| Views | `views/` | `DashboardView`, `PipelineView` (Tracked & Staffing), `InboxView`, `JobsView` (Discover), `MaterialsView`, `ProfileView`, `SettingsView` |
 | App shell | `App.tsx` | tab nav + view switching |
+| Tests | `src/**/*.test.{ts,tsx}` | `api.test.ts`, `skillMatch.test.ts`, `badges.test.tsx`, `jobcard.test.ts`, `location-targets.test.tsx`, `ProfileCard.test.tsx`, `TrackedOrgs.test.tsx` |
 
 ## Deploy / ops
 
@@ -48,6 +48,7 @@
 | Caddy route | `caddy/Caddyfile` — `:3020 → jobsearch-manager:3020` |
 | Deploy dispatch | `deploy.sh` — `CADDY_STYLE` is `STANDALONE` or `EXTERNAL` |
 | Env template | `.env.example` |
+| PII/secrets guards | `.githooks/pre-commit`, `.githooks/check-pii.py`, `.github/workflows/pii-check.yml`, `.agents/rules/no-personal-info.md` |
 | LLM prompt library | `prompts/*.md` |
 | Legacy CLI (reference) | `archive/legacy-cli/` |
 

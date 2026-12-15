@@ -52,24 +52,22 @@ archive/legacy-cli/  old Python CLI, kept for reference
 
 ## Build order
 
-1. **Scaffold (this change)** — API + SPA shell, pipeline CRUD/kanban, inbox
-   read views, deploy plumbing. *Done.*
-2. **Gmail OAuth + sync** — detailed plan in
-   [docs/plan-gmail-sync.md](docs/plan-gmail-sync.md): OAuth flow, history-poll,
-   job-mail rules, auto-link threads→applications, compose/reply endpoints.
-3. **Job listings + matcher** — `services/board_scrapers.py` (Playwright,
-   Indeed first then LinkedIn — LinkedIn is the fragile one, isolate failures),
-   `services/matcher.py` resume/profile scoring. "Track" action creates an
-   `application` at `saved`.
-   - *No-LLM option first:* keyword-gap analysis (resume.md step 4) — extract
-     hard-skill terms from JD text, count occurrences in JD vs. resume/profile,
-     tabular diff → powers `match_score` and a "why this score" view. Pure
-     algorithm, testable, no API key.
-4. **AI features** — `services/ai/` loads `prompts/*.md` templates. Needs an
-   LLM provider decision (API key vs local model). Options below, roughly in
-   suggested build order.
+1. **Scaffold** — API + SPA shell, pipeline CRUD/kanban, inbox read views,
+   deploy plumbing. *Done.*
+2. **Gmail OAuth + sync** — OAuth flow, history-poll, job-mail rules,
+   auto-link threads→applications, blocked senders, UI credentials/disconnect.
+   *Done (compose/reply still planned).*
+3. **Job listings + matcher** — career-site adapters (`workday`, `greenhouse`,
+   `lever`, `ashby`, `smartrecruiters`, `adp`, `rippling`, `clinchtalent`),
+   requirement extraction, embedding/skill scoring, role/location filtering.
+   *Done.*
+4. **AI features** — `services/ai/` loads `prompts/*.md` templates with a
+   configurable OpenAI-compatible failover chain (match analysis, tailored
+   resume planning/generation + DOCX/PDF export, role/location LLM filters).
+   *Core workflows done; cover letter, company brief, and interview kit
+   staged.*
 5. **Follow-up reminders + digest** — scheduled nudges for stale applications,
-   daily/weekly summary.
+   daily/weekly summary. *Planned.*
 
 ## AI feature options
 
@@ -137,7 +135,7 @@ artifact), no auto-submit.
 - SPA has no client-side router yet — single-page tab UI; add fallback routing
   when deep links are needed (StaticFiles `html=True` only serves `/`).
 - Auto-linking mail→application is heuristic (~80% target); unlinked bucket +
-  manual link UI planned.
-- LinkedIn scraping will need session persistence + conservative rates.
-- `res/config.json` (legacy, may contain keys) is tracked in git history —
-  consider purging if it holds live secrets.
+  manual link UI is available in **Inbox**.
+- LinkedIn scraping is intentionally avoided; career-site polling uses public
+  ATS APIs (`workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `adp`,
+  `rippling`, `clinchtalent`).
