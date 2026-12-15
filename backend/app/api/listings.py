@@ -665,6 +665,11 @@ def save_listing(
     if listing.application_id is not None:
         existing = session.get(Application, listing.application_id)
         if existing is not None:
+            if listing.status == ListingStatus.NEW:
+                listing.status = ListingStatus.SAVED
+                listing.last_seen_at = utcnow()
+                session.add(listing)
+                session.commit()
             return existing
     application = Application(
         company=listing.company,
