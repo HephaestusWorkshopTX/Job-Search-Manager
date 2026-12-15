@@ -327,7 +327,7 @@ export function LocationTargets({
             value={model.custom}
             onChange={(e) => update({ custom: e.target.value })}
             placeholder={
-              'Anything else — e.g. "Remote - US; Flower Mound TX + ~45 min drive radius"\n(one section per line)'
+              'Anything else — e.g. "Remote - US; Denver, CO + ~45 min drive radius"\n(one section per line)'
             }
             rows={2}
             className={INPUT_CLASS}

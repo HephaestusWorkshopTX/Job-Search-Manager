@@ -5,7 +5,7 @@ from app.services.ai.tailor import _contact_block, _ensure_contact_info
 RESUME = """Alex Rivera
 Biomedical Engineer | Bioinformatics Scientist | Software Engineer
 (555) 014-8920 |  alex.rivera@example.com  |  linkedin.com/in/alexrivera  |  portfolio.example/alex
-Dallas-Fort Worth Metroplex
+Denver Metro Area
 PROFESSIONAL SUMMARY
 Systems and Biomedical Engineer with 10 years of applied experience.
 """
@@ -16,7 +16,7 @@ class TestContactBlock:
         block = _contact_block(RESUME)
         assert block == [
             "(555) 014-8920 |  alex.rivera@example.com  |  linkedin.com/in/alexrivera  |  portfolio.example/alex",
-            "Dallas-Fort Worth Metroplex",
+            "Denver Metro Area",
         ]
 
     def test_no_contact_returns_empty(self) -> None:
@@ -29,7 +29,7 @@ class TestEnsureContactInfo:
         out = _ensure_contact_info(md, RESUME)
         lines = out.split("\n")
         assert "alex.rivera@example.com" in lines[1]
-        assert "Dallas-Fort Worth Metroplex" in lines[2]
+        assert "Denver Metro Area" in lines[2]
         # Tagline preserved after a blank separator.
         assert lines[3] == ""
         assert "Biomedical Engineer • Specialist" in lines[4]

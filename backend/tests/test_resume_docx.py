@@ -13,11 +13,11 @@ from app.models import JobListing, ListingStatus, UserProfile
 from app.services import resume_docx
 
 _MD = """# Alex Rivera
-alex@example.com | 555-1234
+alex@example.com | 555-0100
 
 ## EXPERIENCE
 
-### Hephaestus Workshop — Founder
+### Acme Labs — Founder
 - Built a job platform with LLM match analysis
 - **Shipped** live clinical-trial software updates
 
@@ -29,13 +29,13 @@ Python, FastAPI, React
 def _make_template(path: Path) -> None:
     doc = Document()
     doc.add_paragraph("Alex Rivera").runs[0].bold = True
-    doc.add_paragraph("alex@example.com | 555-1234")
-    doc.add_paragraph("Dallas, TX")
+    doc.add_paragraph("alex@example.com | 555-0100")
+    doc.add_paragraph("Denver, CO")
     doc.add_paragraph("EXPERIENCE", style="Heading 1")
     exp_run = doc.paragraphs[-1].runs[0]
     exp_run.bold = True
     exp_run.font.color.rgb = RGBColor(0x1F, 0x4E, 0x79)
-    doc.add_paragraph("Hephaestus Workshop — Founder").runs[0].bold = True
+    doc.add_paragraph("Acme Labs — Founder").runs[0].bold = True
     doc.add_paragraph("Built old bullet", style="List Bullet")
     doc.add_paragraph("SKILLS", style="Heading 1")
     doc.add_paragraph("Python, old stack")
@@ -58,7 +58,7 @@ class TestMarkdownToDocx:
         texts = [p.text for p in out.paragraphs]
 
         assert "Alex Rivera" in texts
-        assert "alex@example.com | 555-1234" in texts
+        assert "alex@example.com | 555-0100" in texts
         assert "EXPERIENCE" in texts
         assert "Built a job platform with LLM match analysis" in texts
         assert "Shipped live clinical-trial software updates" in texts

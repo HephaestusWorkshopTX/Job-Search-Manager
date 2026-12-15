@@ -428,7 +428,7 @@ def test_sync_rejection_updates_existing_application(session: Session) -> None:
     never re-evaluated stage."""
     app = Application(
         company="State Medical Center",
-        role="Research Scientist, Biomedical Optics, Levi Lab",
+        role="Research Scientist, Biomedical Optics, Demo Lab",
         source=JobSource.DIRECT,
         stage=ApplicationStage.APPLIED,
     )
@@ -441,10 +441,10 @@ def test_sync_rejection_updates_existing_application(session: Session) -> None:
         _gmail_message(
             "ms", "ts",
             "State Medical Talent Acquisition <TalentAcquisition@statemed.example.edu>",
-            "Research Scientist, Biomedical Optics, Levi Lab",
+            "Research Scientist, Biomedical Optics, Demo Lab",
             "Hello Alex, Thank you for your interest in the Research "
-            "Scientist, Biomedical Optics, Levi Lab position at UT "
-            "Southwestern Medical Center and for taking the time to apply. "
+            "Scientist, Biomedical Optics, Demo Lab position at State "
+            "Medical Center and for taking the time to apply. "
             "After careful consideration, we are not moving forward with "
             "your candidacy.",
         ),
@@ -603,7 +603,7 @@ def test_sync_workday_ats_vendor_domain_creates_application(session: Session) ->
     apps = session.exec(select(Application)).all()
     assert len(apps) == 1
     app = apps[0]
-    assert app.company == "Alcon"
+    assert app.company == "Optima"
     assert app.role == "Principal Engineer Device Design"
     assert app.stage == ApplicationStage.REJECTED
     threads = session.exec(select(Thread)).all()
@@ -658,7 +658,7 @@ def test_sync_confirmation_dedupes_existing_application(session: Session) -> Non
 def test_sync_threaded_confirmations_create_separate_applications(
     session: Session,
 ) -> None:
-    """State University sends one "Application Confirmation" per application and
+    """Some employers send one "Application Confirmation" per application and
     Gmail threads them together — every inbound message must be scanned,
     not just the latest, or earlier confirmations never create apps."""
     session.add(TrackedOrg(name="State University", domain="stateu.example.edu"))
@@ -669,7 +669,7 @@ def test_sync_threaded_confirmations_create_separate_applications(
         _gmail_message(
             "mu1", "tu", "jobs@stateu.example.edu", "Application Confirmation",
             "Dear Alex Rivera, Thank you for submitting your application "
-            "for Academic Support Specialist – JSOM Undergraduate Student "
+            "for Academic Support Specialist – Undergraduate Student "
             "Services. Your application id is APP-000101.",
             internal_date_ms=1730000000000,
         ),

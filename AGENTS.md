@@ -20,14 +20,7 @@ extend it.
 - Frontend dev: `cd frontend && npm run dev` (:5173, proxies `/api` → :8000)
 - Frontend build/typecheck: `cd frontend && npm run build`
 - Frontend lint: `cd frontend && npm run lint`
-- Deploy: `git push deploy origin/main:refs/heads/main` — bare repo at
-  `user@deploy-host.example:/srv/git/jobsearch-manager.git` with a
-  post-receive hook that resets the live checkout and runs `./deploy.sh`
-  (see workspace `.agents/workflows/self-hosted-deploy.md`). SSH alias for
-  the host is `deploy-host` (user `deploy-user`) — the tailnet FQDN has no
-  User directive and will auth as the wrong user. Manual fallback:
-  `ssh deploy-host 'cd /srv/docker/JobSearchManager
-  && git pull && ./deploy.sh'`
+- Deploy: `./deploy.sh` (Docker Compose — see `README.md` for `STANDALONE` vs `EXTERNAL` Caddy modes). Keep host-specific SSH aliases, IPs, and remote paths in local git/SSH config, never in this repo.
 
 ## Testing
 
@@ -54,7 +47,9 @@ extend it.
 - `Application` is the spine entity — threads, listings, and future AI
   artifacts link to it.
 - Frontend: types in `src/types.ts`, fetch wrapper in `src/api.ts`, data hooks
-  in `src/hooks/`, views in `src/views/`. Components < ~100 lines; no `any`.
+  in `src/hooks/`, views in `src/views/`. Keep components focused (~150–250
+  lines for reusable components, ~300 lines for views; split when a file mixes
+  distinct responsibilities); no `any`.
 - Every async control shows pending + settled (success/error) state — see
   workspace `ui-interaction-feedback.md`.
 - SQLite DB and `data/` are gitignored runtime state; never commit `.env` or

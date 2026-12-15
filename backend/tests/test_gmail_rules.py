@@ -103,15 +103,15 @@ class TestIsJobRelated:
         # Alert-creation confirmations are lifecycle mail too.
         assert not is_job_related(
             "jobalerts-noreply@linkedin.com",
-            "Alex: your job alert for Product Manager in Irving, Texas, "
+            "Alex: your job alert for Product Manager in Austin, Texas, "
             "United States has been created",
             "See your latest job matches",
         )
         # Auto-disabled alerts are lifecycle mail too.
         assert not is_job_related(
             "jobalerts-noreply@linkedin.com",
-            "We've turned off your job alert for Researcher in Dallas-Fort "
-            "Worth Metroplex",
+            "We've turned off your job alert for Researcher in Denver "
+            "Metro Area",
             "We turned off this job alert since you haven't viewed it.",
         )
         # A real LinkedIn job alert still passes via subject keywords.
@@ -144,8 +144,8 @@ class TestIsJobRelated:
         # senders — capped into the review queue, not auto-accepted.
         assert (
             job_score(
-                "friend@example.com",
-                "Invitation: Community Band Interview at _______ arrive "
+                "friend@gmail.com",
+                "Invitation: Community Band Interview at Main Hall arrive "
                 "6:30 @ Mon Sep 28, 2026 6pm - 9pm (CDT) (Alex Rivera)",
                 "Community Band Interview — Join with Google Meet",
             )

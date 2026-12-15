@@ -6,10 +6,7 @@ from typing import Any, Protocol
 
 import httpx
 
-USER_AGENT = (
-    "JobSearchManager/1.0 (+https://github.com/example/JobSearchManager; "
-    "personal job-search tracker)"
-)
+USER_AGENT = "JobSearchManager/1.0 (self-hosted job-search tracker)"
 
 REQUEST_TIMEOUT = 30.0
 MAX_PAGES = 10  # hard cap on paginated fetches per org per poll
