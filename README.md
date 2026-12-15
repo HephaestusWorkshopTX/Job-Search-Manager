@@ -38,17 +38,13 @@ JavaScript packages install from `backend/requirements.txt` and
 ## Quickstart (local dev)
 
 ```bash
-cp .env.example .env   # optional — Gmail & LLM providers can also be configured in Settings
+./deploy.sh --setup    # creates .env + data/, installs backend/.venv, frontend/node_modules, and git hooks
 
 # Backend — http://localhost:8000 (API only until frontend is built)
-cd backend
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app.main:app --reload
+cd backend && .venv/bin/uvicorn app.main:app --reload
 
 # Frontend — http://localhost:5173 (proxies /api → :8000)
-cd frontend
-npm install
-npm run dev
+cd frontend && npm run dev
 ```
 
 Or build the SPA and let FastAPI serve everything from `:8000`:
@@ -65,13 +61,13 @@ Profile, resume, and skills work locally without connecting Gmail.
 ## Docker deploy
 
 ```bash
-cp .env.example .env   # set CADDY_STYLE, JOBSEARCH_PORT, etc.
-./deploy.sh            # build + up (STANDALONE by default)
-./deploy.sh ps         # any docker compose args pass through
+./deploy.sh            # creates .env from .env.example if missing, builds, starts, and verifies /api/health
+./deploy.sh --test     # syncs local deps + runs pytest/vitest/lint/build before deploying
+./deploy.sh ps         # any docker compose args pass through (logs -f, down, etc.)
 ```
 
-- **STANDALONE**: bundled Caddy publishes `JOBSEARCH_PORT` (default 3020).
-- **EXTERNAL**: set `CADDY_STYLE=EXTERNAL` and route traffic to
+- **STANDALONE** (default): bundled Caddy publishes `JOBSEARCH_PORT` (default 3020).
+- **EXTERNAL**: set `CADDY_STYLE=EXTERNAL` in `.env` and route traffic to
   `jobsearch-manager:3020` from your external Caddy proxy on `media-network`.
 
 ## Configuration (UI or `.env`)
