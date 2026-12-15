@@ -185,6 +185,7 @@ def _ensure_application_listings(session: Session) -> int:
         ).all()
     }
     new_ids: list[int] = []
+    relinked = 0
     for app in apps:
         if app.id in linked_app_ids or not app.url:
             continue
@@ -195,6 +196,8 @@ def _ensure_application_listings(session: Session) -> int:
             if listing.application_id is None:
                 listing.application_id = app.id
                 session.add(listing)
+                sync_application_score(session, listing)
+                relinked += 1
             continue
         listing = JobListing(
             source=app.source.value,
@@ -212,6 +215,8 @@ def _ensure_application_listings(session: Session) -> int:
         linked_app_ids.add(app.id)
         new_ids.append(listing.id)
     if not new_ids:
+        if relinked:
+            session.commit()
         return 0
     session.commit()
     for listing in session.exec(
@@ -250,6 +255,9 @@ def _score_listings(session: Session, *, force: bool) -> dict:
     listings = session.exec(
         select(JobListing).where(JobListing.description.is_not(None))
     ).all()
+    from app.services.ai.client import llm_providers
+
+    has_embeddings = bool(llm_providers())
     stale = [
         l
         for l in listings
@@ -257,8 +265,8 @@ def _score_listings(session: Session, *, force: bool) -> dict:
         or l.match_score is None
         or l.score_version != SCORE_VERSION
         # Enrich-added listings can land scored-but-unembedded; keep them
-        # stale until a vector exists so semantic/feedback signals apply.
-        or l.embedding is None
+        # stale until a vector exists when an embedding provider is configured.
+        or (has_embeddings and l.embedding is None)
     ]
     if not stale:
         return {
@@ -657,6 +665,11 @@ def save_listing(
     if listing.application_id is not None:
         existing = session.get(Application, listing.application_id)
         if existing is not None:
+            if listing.status == ListingStatus.NEW:
+                listing.status = ListingStatus.SAVED
+                listing.last_seen_at = utcnow()
+                session.add(listing)
+                session.commit()
             return existing
     application = Application(
         company=listing.company,

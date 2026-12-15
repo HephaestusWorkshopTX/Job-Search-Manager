@@ -58,7 +58,14 @@ export function ResumeDocxPanel({
   }, [])
 
   useEffect(() => {
-    if (mode === 'preview') void renderPreview()
+    if (mode !== 'preview') return
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (!cancelled) void renderPreview()
+    })
+    return () => {
+      cancelled = true
+    }
   }, [mode, refreshKey, reloadKey, renderPreview])
 
   const startEdit = async () => {

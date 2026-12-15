@@ -28,32 +28,118 @@ class OAuthError(RuntimeError):
 
 
 def _data_dir() -> Path:
-    env_dir = os.environ.get("DATA_DIR")
+    env_dir = os.environ.get("DATA_DIR", "").strip()
     if env_dir:
         return Path(env_dir)
-    for candidate in (
+    candidates = (
         Path("/data"),
         Path(__file__).resolve().parents[4] / "data",
         Path.cwd() / "data",
-    ):
+    )
+    # Prefer a directory that already holds a token or credentials file so
+    # creating a sibling data dir (e.g. for scheduler.json) never shadows it.
+    for candidate in candidates:
+        if (candidate / "gmail_token.json").exists() or (
+            candidate / "gmail_token.creds.json"
+        ).exists():
+            return candidate
+    for candidate in candidates:
         if candidate.is_dir():
             return candidate
     return Path.cwd() / "data"
 
 
 def token_path() -> Path:
-    return Path(os.environ.get("GMAIL_TOKEN_FILE", _data_dir() / "gmail_token.json"))
+    override = os.environ.get("GMAIL_TOKEN_FILE", "").strip()
+    return Path(override) if override else _data_dir() / "gmail_token.json"
 
 
 def _state_path() -> Path:
     return token_path().with_suffix(".oauth.json")
 
 
+def _creds_path() -> Path:
+    return token_path().with_suffix(".creds.json")
+
+
+def load_credentials() -> dict | None:
+    path = _creds_path()
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else None
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def save_credentials(
+    new_client_id: str,
+    new_client_secret: str = "",
+    new_redirect_uri: str = "",
+) -> dict:
+    old_cid = client_id()
+    cid = new_client_id.strip()
+    csec = new_client_secret.strip()
+    ruri = new_redirect_uri.strip()
+    path = _creds_path()
+    if not cid:
+        path.unlink(missing_ok=True)
+        if old_cid and old_cid != client_id():
+            disconnect()
+        return credentials_summary()
+    existing = load_credentials() or {}
+    secret_to_store = csec or str(existing.get("client_secret") or "")
+    if not secret_to_store:
+        raise ValueError("client_secret is required when setting a new client_id")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "client_id": cid,
+                "client_secret": secret_to_store,
+                "redirect_uri": ruri,
+            },
+            indent=2,
+        )
+    )
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    if old_cid and old_cid != cid:
+        disconnect()
+    return credentials_summary()
+
+
+def credentials_summary() -> dict:
+    custom = load_credentials()
+    if custom and custom.get("client_id"):
+        return {
+            "source": "custom",
+            "client_id": str(custom.get("client_id") or ""),
+            "secret_set": bool(custom.get("client_secret")),
+            "redirect_uri": str(custom.get("redirect_uri") or ""),
+        }
+    return {
+        "source": "env",
+        "client_id": os.environ.get("GMAIL_CLIENT_ID", ""),
+        "secret_set": bool(os.environ.get("GMAIL_CLIENT_SECRET", "")),
+        "redirect_uri": os.environ.get("GMAIL_REDIRECT_URI", ""),
+    }
+
+
 def client_id() -> str:
+    custom = load_credentials()
+    if custom and custom.get("client_id"):
+        return str(custom["client_id"])
     return os.environ.get("GMAIL_CLIENT_ID", "")
 
 
 def client_secret() -> str:
+    custom = load_credentials()
+    if custom and custom.get("client_secret"):
+        return str(custom["client_secret"])
     return os.environ.get("GMAIL_CLIENT_SECRET", "")
 
 
@@ -62,12 +148,24 @@ def is_configured() -> bool:
 
 
 def redirect_uri(base_url: str) -> str:
+    custom = load_credentials()
+    if custom and custom.get("redirect_uri"):
+        return str(custom["redirect_uri"])
     explicit = os.environ.get("GMAIL_REDIRECT_URI")
     if explicit:
         return explicit
     public = os.environ.get("PUBLIC_URL", "").rstrip("/")
     base = public or base_url.rstrip("/")
     return f"{base}/api/gmail/callback"
+
+
+def disconnect() -> bool:
+    removed = False
+    for path in (token_path(), _state_path()):
+        if path.exists():
+            path.unlink(missing_ok=True)
+            removed = True
+    return removed
 
 
 def load_token() -> dict | None:
@@ -97,7 +195,9 @@ def is_connected() -> bool:
 
 def create_auth_state(redirect: str) -> str:
     state = secrets.token_urlsafe(24)
-    _state_path().write_text(json.dumps({"state": state, "redirect_uri": redirect}))
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"state": state, "redirect_uri": redirect}))
     return state
 
 

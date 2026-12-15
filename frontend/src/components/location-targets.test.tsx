@@ -49,7 +49,7 @@ describe('LocationTargets', () => {
 
 describe('summarizeTargeting', () => {
   it('summarizes tiers, custom text, and counts selections', async () => {
-    const { summarizeTargeting } = await import('./location-targets')
+    const { summarizeTargeting } = await import('./location-targets-model')
     const { summary, count } = summarizeTargeting(
       'Remote: US; TX\nHybrid: CO; Denver\nIn-Person: Austin\nOther note',
     )
@@ -61,7 +61,7 @@ describe('summarizeTargeting', () => {
   })
 
   it('returns empty summary for blank input', async () => {
-    const { summarizeTargeting } = await import('./location-targets')
+    const { summarizeTargeting } = await import('./location-targets-model')
     expect(summarizeTargeting('')).toEqual({ summary: '', count: 0 })
   })
 })

@@ -30,8 +30,23 @@ export function useApplications(): UseApplicationsResult {
   }, [])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    let cancelled = false
+    api
+      .listApplications()
+      .then((rows) => {
+        if (!cancelled) setApplications(rows)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled)
+          setError(err instanceof Error ? err.message : 'Failed to load applications')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const create = useCallback(
     async (input: ApplicationInput) => {

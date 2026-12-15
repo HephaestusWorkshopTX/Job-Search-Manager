@@ -5,6 +5,7 @@ import type {
   ApplicationMaterial,
   ApplicationStage,
   FormatFinding,
+  GmailCredentialsSummary,
   JobListing,
   JunkReason,
   LLMSettings,
@@ -14,6 +15,7 @@ import type {
   Message,
   ResumeChange,
   ResumeInfo,
+  SchedulerSettings,
   Thread,
   TrackedOrg,
   UserProfile,
@@ -99,6 +101,13 @@ export const api = {
       '/gmail/status',
     ),
   gmailAuthUrl: () => request<{ url: string }>('/gmail/auth-url'),
+  gmailDisconnect: () => request<{ connected: boolean }>('/gmail/disconnect', { method: 'POST' }),
+  getGmailCredentials: () => request<GmailCredentialsSummary>('/gmail/credentials'),
+  saveGmailCredentials: (input: { client_id: string; client_secret: string; redirect_uri: string }) =>
+    request<GmailCredentialsSummary>('/gmail/credentials', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
   gmailSyncNow: () =>
     request<{
       threads_new: number
@@ -283,4 +292,12 @@ export const api = {
     embedding_batch?: boolean
   }[]) =>
     request<LLMSettings>('/profile/llm', { method: 'PUT', body: JSON.stringify({ providers }) }),
+  getSchedulerSettings: () => request<SchedulerSettings>('/settings/scheduler'),
+  saveSchedulerSettings: (patch: Partial<Omit<SchedulerSettings, 'source'>>) =>
+    request<SchedulerSettings>('/settings/scheduler', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  resetSchedulerSettings: () =>
+    request<SchedulerSettings>('/settings/scheduler', { method: 'DELETE' }),
 }

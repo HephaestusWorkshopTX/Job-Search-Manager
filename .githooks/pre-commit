@@ -6,3 +6,10 @@ python3 .githooks/check-pii.py --staged
 if command -v gitleaks >/dev/null 2>&1; then
   gitleaks protect --staged --redact --no-banner
 fi
+
+# Run frontend oxlint when frontend source files are staged.
+if git diff --cached --name-only -- 'frontend/src/' | grep -q .; then
+  if [ -x frontend/node_modules/.bin/oxlint ]; then
+    (cd frontend && npm run lint)
+  fi
+fi

@@ -3,14 +3,8 @@ import { api } from '../api'
 import type { JobListing, ListingStatus } from '../types'
 import { SourceBadge } from '../components/badges'
 import { ListingDetail } from '../components/ListingDetail'
-import {
-  CARD_CLASS,
-  LEVEL_LABELS,
-  LocationMeta,
-  SalaryStat,
-  ScoreStat,
-  timeAgo,
-} from '../components/jobcard'
+import { LocationMeta, SalaryStat, ScoreStat } from '../components/jobcard'
+import { CARD_CLASS, LEVEL_LABELS, timeAgo } from '../components/jobcard-utils'
 
 const STATUS_FILTERS: { id: ListingStatus | 'all'; label: string }[] = [
   { id: 'new', label: 'New' },
@@ -38,8 +32,11 @@ export function JobsView() {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    load()
+    api
+      .listListings(status === 'all' ? {} : { status })
+      .then((rows) => {
+        if (!cancelled) setListings(rows)
+      })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load listings')
       })
@@ -49,7 +46,7 @@ export function JobsView() {
     return () => {
       cancelled = true
     }
-  }, [load])
+  }, [status])
 
   const poll = async () => {
     setPolling(true)

@@ -13,8 +13,19 @@ export function BlockedSenders() {
   }, [])
 
   useEffect(() => {
-    load().catch(() => setSenders([]))
-  }, [load])
+    let cancelled = false
+    api
+      .listBlockedSenders()
+      .then((rows) => {
+        if (!cancelled) setSenders(rows)
+      })
+      .catch(() => {
+        if (!cancelled) setSenders([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const add = async () => {
     if (!pattern.trim()) return
