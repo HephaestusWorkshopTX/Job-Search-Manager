@@ -185,6 +185,7 @@ def _ensure_application_listings(session: Session) -> int:
         ).all()
     }
     new_ids: list[int] = []
+    relinked = 0
     for app in apps:
         if app.id in linked_app_ids or not app.url:
             continue
@@ -195,6 +196,8 @@ def _ensure_application_listings(session: Session) -> int:
             if listing.application_id is None:
                 listing.application_id = app.id
                 session.add(listing)
+                sync_application_score(session, listing)
+                relinked += 1
             continue
         listing = JobListing(
             source=app.source.value,
@@ -212,6 +215,8 @@ def _ensure_application_listings(session: Session) -> int:
         linked_app_ids.add(app.id)
         new_ids.append(listing.id)
     if not new_ids:
+        if relinked:
+            session.commit()
         return 0
     session.commit()
     for listing in session.exec(
