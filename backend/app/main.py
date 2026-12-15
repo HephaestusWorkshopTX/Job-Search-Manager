@@ -8,17 +8,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
-from app.api import applications, blocked, gmail, listings, materials, profile, threads, tracked_orgs
-from app.db import init_db
-from app.scheduler import start_scheduler, stop_scheduler
-
-WEB_DIR = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"))
-
-# Load repo-root .env for local dev (Docker gets env vars from compose instead).
+# Load repo-root .env before importing app modules so DATABASE_URL, DATA_DIR,
+# WEB_DIR, and scheduler env vars are populated in local dev (Docker gets env
+# vars from compose instead).
 for _env_candidate in (Path.cwd() / ".env", Path(__file__).resolve().parents[2] / ".env"):
     if _env_candidate.is_file():
         load_dotenv(_env_candidate)
         break
+
+from app.api import applications, blocked, gmail, listings, materials, profile, threads, tracked_orgs  # noqa: E402
+from app.db import init_db  # noqa: E402
+from app.scheduler import start_scheduler, stop_scheduler  # noqa: E402
+
+WEB_DIR = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"))
 
 
 @asynccontextmanager

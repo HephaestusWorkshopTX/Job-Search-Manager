@@ -573,13 +573,19 @@ class TestUnsave:
 
 
 class TestEmbeddingStaleness:
-    def test_scored_but_unembedded_listing_is_stale(
-        self, client, session: Session
+    def test_scored_but_unembedded_listing_is_stale_when_provider_configured(
+        self, client, session: Session, monkeypatch
     ) -> None:
         """Enrich can score a listing before its embedding exists; it must
-        stay stale so a later rescore applies semantic + feedback signals."""
+        stay stale when an embedding provider is configured so a later rescore
+        applies semantic + feedback signals."""
+        from app.services.ai.client import LLMProvider
         from app.services.jobsources.scoring import SCORE_VERSION
 
+        monkeypatch.setattr(
+            "app.services.ai.client.llm_providers",
+            lambda: [LLMProvider(name="test", base_url="http://x", api_key="k", model="m")],
+        )
         session.add(UserProfile(email="a@b.c", resume_text="python engineer"))
         listing = JobListing(
             source="linkedin",

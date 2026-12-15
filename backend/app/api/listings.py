@@ -250,6 +250,9 @@ def _score_listings(session: Session, *, force: bool) -> dict:
     listings = session.exec(
         select(JobListing).where(JobListing.description.is_not(None))
     ).all()
+    from app.services.ai.client import llm_providers
+
+    has_embeddings = bool(llm_providers())
     stale = [
         l
         for l in listings
@@ -257,8 +260,8 @@ def _score_listings(session: Session, *, force: bool) -> dict:
         or l.match_score is None
         or l.score_version != SCORE_VERSION
         # Enrich-added listings can land scored-but-unembedded; keep them
-        # stale until a vector exists so semantic/feedback signals apply.
-        or l.embedding is None
+        # stale until a vector exists when an embedding provider is configured.
+        or (has_embeddings and l.embedding is None)
     ]
     if not stale:
         return {

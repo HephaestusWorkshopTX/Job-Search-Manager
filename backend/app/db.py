@@ -4,10 +4,17 @@ from pathlib import Path
 
 from sqlmodel import Session, SQLModel, create_engine
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "jobsearch.db"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = Path(os.environ.get("DATA_DIR") or (_REPO_ROOT / "data"))
+_LEGACY_DB_PATH = Path(__file__).resolve().parent.parent / "jobsearch.db"
+DEFAULT_DB_PATH = (
+    _LEGACY_DB_PATH if _LEGACY_DB_PATH.exists() else DATA_DIR / "jobsearch.db"
+)
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH}")
 
 _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+if DATABASE_URL.startswith("sqlite:///") and not DATABASE_URL.startswith("sqlite:///:memory:"):
+    Path(DATABASE_URL.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(DATABASE_URL, connect_args=_connect_args)
 
 

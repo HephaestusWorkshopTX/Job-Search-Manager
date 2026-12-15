@@ -14,7 +14,7 @@ from fastapi import (
 )
 from sqlmodel import Session, select
 
-from app.db import get_session
+from app.db import DATA_DIR, get_session
 from app.models import (
     JobListing,
     ListingStatus,
@@ -37,7 +37,7 @@ from app.services.resume import extract_resume_text
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
-_RESUME_DIR = Path(os.environ.get("DATA_DIR", "data")) / "resumes"
+_RESUME_DIR = DATA_DIR / "resumes"
 _MAX_RESUME_BYTES = 10 * 1024 * 1024
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -50,18 +50,17 @@ def _profile_or_404(session: Session) -> UserProfile:
 
 
 def _profile_for_write(session: Session) -> UserProfile:
-    email = tokens.account_email()
-    if not email:
-        raise HTTPException(
-            status_code=422, detail="Connect Gmail before saving personal info"
-        )
-    profile = session.exec(
-        select(UserProfile).where(UserProfile.email == email)
-    ).first()
-    if profile is None:
-        profile = UserProfile(email=email)
-        session.add(profile)
-        session.flush()
+    gmail_email = tokens.account_email()
+    profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
+    if profile is not None:
+        if gmail_email and profile.email == "local":
+            profile.email = gmail_email
+            session.add(profile)
+            session.flush()
+        return profile
+    profile = UserProfile(email=gmail_email or "local")
+    session.add(profile)
+    session.flush()
     return profile
 
 
@@ -74,13 +73,20 @@ def get_profile(session: Session = Depends(get_session)) -> UserProfile | None:
 def upsert_profile(
     payload: ProfileUpdate, session: Session = Depends(get_session)
 ) -> UserProfile:
-    email = (payload.email or "").strip() or tokens.account_email() or ""
-    if not email:
-        raise HTTPException(status_code=422, detail="email is required")
-    profile = session.exec(select(UserProfile).where(UserProfile.email == email)).first()
+    explicit_email = (payload.email or "").strip()
+    gmail_email = tokens.account_email() or ""
+    profile = (
+        session.exec(select(UserProfile).where(UserProfile.email == explicit_email)).first()
+        if explicit_email
+        else session.exec(select(UserProfile).order_by(UserProfile.id)).first()
+    )
     if profile is None:
-        profile = UserProfile(email=email)
+        profile = UserProfile(email=explicit_email or gmail_email or "local")
         session.add(profile)
+    elif explicit_email:
+        profile.email = explicit_email
+    elif gmail_email and profile.email == "local":
+        profile.email = gmail_email
     data = payload.model_dump(exclude_unset=True, exclude={"email"})
     for field, value in data.items():
         setattr(profile, field, value)

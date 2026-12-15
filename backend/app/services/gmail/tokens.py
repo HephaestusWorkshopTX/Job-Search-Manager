@@ -97,7 +97,9 @@ def is_connected() -> bool:
 
 def create_auth_state(redirect: str) -> str:
     state = secrets.token_urlsafe(24)
-    _state_path().write_text(json.dumps({"state": state, "redirect_uri": redirect}))
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"state": state, "redirect_uri": redirect}))
     return state
 
 

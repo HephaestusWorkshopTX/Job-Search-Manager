@@ -126,7 +126,7 @@ class TestConfirmedSkillsApi:
         )
         assert resp.status_code == 422
 
-    def test_requires_connected_account(
+    def test_works_without_connected_gmail(
         self, client: TestClient, monkeypatch
     ) -> None:
         monkeypatch.setattr(
@@ -135,7 +135,8 @@ class TestConfirmedSkillsApi:
         resp = client.post(
             "/api/profile/confirmed-skills", json={"phrase": "US citizenship"}
         )
-        assert resp.status_code == 422
+        assert resp.status_code == 200
+        assert resp.json()["confirmed_skills"] == ["US citizenship"]
 
 
 class TestConfirmedSkillScoring:

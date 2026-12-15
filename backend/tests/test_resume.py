@@ -39,17 +39,22 @@ class TestExtractResumeText:
 
 
 class TestResumeEndpoints:
-    def test_upload_requires_gmail(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    def test_upload_works_without_gmail(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path,
     ) -> None:
         monkeypatch.setattr(
             "app.services.gmail.tokens.account_email", lambda: None
         )
+        monkeypatch.setattr("app.api.profile._RESUME_DIR", tmp_path / "resumes")
         resp = client.post(
             "/api/profile/resume",
             files={"file": ("resume.txt", b"Jane Doe\nEngineer", "text/plain")},
         )
-        assert resp.status_code == 422
+        assert resp.status_code == 200
+        assert resp.json()["resume_filename"] == "resume.txt"
 
     def test_upload_stores_text_and_serves_it(
         self,

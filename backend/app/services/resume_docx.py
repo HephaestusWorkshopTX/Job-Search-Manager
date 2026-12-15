@@ -28,7 +28,9 @@ from docx.text.hyperlink import Hyperlink
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.models import UserProfile
 
-_RESUME_DIR = Path(os.environ.get("DATA_DIR", "data")) / "resumes"
+from app.db import DATA_DIR
+
+_RESUME_DIR = DATA_DIR / "resumes"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 DOCX_MIME = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
