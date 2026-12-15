@@ -78,12 +78,15 @@ def save_credentials(
     new_client_secret: str = "",
     new_redirect_uri: str = "",
 ) -> dict:
+    old_cid = client_id()
     cid = new_client_id.strip()
     csec = new_client_secret.strip()
     ruri = new_redirect_uri.strip()
     path = _creds_path()
     if not cid:
         path.unlink(missing_ok=True)
+        if old_cid and old_cid != client_id():
+            disconnect()
         return credentials_summary()
     existing = load_credentials() or {}
     secret_to_store = csec or str(existing.get("client_secret") or "")
@@ -104,6 +107,8 @@ def save_credentials(
         path.chmod(0o600)
     except OSError:
         pass
+    if old_cid and old_cid != cid:
+        disconnect()
     return credentials_summary()
 
 
