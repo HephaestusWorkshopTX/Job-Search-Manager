@@ -8,7 +8,7 @@ preserved under `archive/legacy-cli/` for reference only.
 
 | Question | Decision |
 | --- | --- |
-| Hosting | Self-hosted on deploy-host (`media-network`) or standalone via bundled Caddy — same `CADDY_STYLE` pattern as Nutrition-Tracker |
+| Hosting | Self-hosted behind an external shared proxy (`media-network`) or standalone via bundled Caddy (`CADDY_STYLE`) |
 | Messaging | **Email-centric**: unified inbox from Gmail API + board alert emails. No LinkedIn DM scraping |
 | Old code | Fresh start; old CLI archived, not ported |
 | Database | SQLite (single user), bind-mounted `./data` |

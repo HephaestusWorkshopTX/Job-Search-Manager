@@ -8,7 +8,7 @@ from app.services.jobsources.location import (
 )
 
 TARGET = (
-    "Remote; Flower Mound TX + ~45 min drive radius "
+    "Remote; Plano TX + ~45 min drive radius "
     "(DFW metro: Dallas, Fort Worth, Plano, Frisco, Irving, Arlington)"
 )
 

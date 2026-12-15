@@ -2,7 +2,7 @@
 
 A posting is kept when its location is remote-friendly or plausibly inside
 the user's target geography, parsed from UserProfile.target_locations free
-text (e.g. "Remote; Flower Mound TX + ~45 min radius (DFW metro: Dallas,
+text (e.g. "Remote; Dallas TX + ~45 min radius (DFW metro: Dallas,
 Fort Worth, Plano, Frisco, Irving...)").
 
 Rules:
