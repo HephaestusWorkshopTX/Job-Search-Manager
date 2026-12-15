@@ -51,18 +51,16 @@ def _profile_or_404(session: Session) -> UserProfile:
 
 def _profile_for_write(session: Session) -> UserProfile:
     gmail_email = tokens.account_email()
-    if gmail_email:
-        existing_gmail = session.exec(
-            select(UserProfile).where(UserProfile.email == gmail_email)
-        ).first()
-        if existing_gmail is not None:
-            return existing_gmail
     profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
     if profile is not None:
         if gmail_email and profile.email == "local":
-            profile.email = gmail_email
-            session.add(profile)
-            session.flush()
+            other = session.exec(
+                select(UserProfile).where(UserProfile.email == gmail_email)
+            ).first()
+            if other is None:
+                profile.email = gmail_email
+                session.add(profile)
+                session.flush()
         return profile
     profile = UserProfile(email=gmail_email or "local")
     session.add(profile)
