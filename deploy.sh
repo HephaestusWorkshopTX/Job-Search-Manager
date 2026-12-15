@@ -126,10 +126,15 @@ check_docker() {
 }
 
 health_check() {
+  local mode="$1"
   local port="${JOBSEARCH_PORT:-3020}"
   local url="http://127.0.0.1:${port}/api/health"
   echo ""
-  echo "Waiting for API health ($url)..."
+  if [[ "$mode" == "EXTERNAL" ]]; then
+    echo "Waiting for API health (in-container :3020/api/health)..."
+  else
+    echo "Waiting for API health ($url)..."
+  fi
 
   local ready=false
   local restarts_before restarts_prev restarts_now
@@ -137,7 +142,12 @@ health_check() {
   restarts_prev="$restarts_before"
 
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -sf --max-time 5 "$url" >/dev/null 2>&1; then
+    if [[ "$mode" == "EXTERNAL" ]]; then
+      if docker exec jobsearch-manager python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3020/api/health', timeout=5)" >/dev/null 2>&1; then
+        ready=true
+        break
+      fi
+    elif curl -sf --max-time 5 "$url" >/dev/null 2>&1; then
       ready=true
       break
     fi
@@ -262,7 +272,7 @@ echo "Building and starting Job Search Manager..."
 docker compose "${compose_args[@]}" up -d --build
 docker compose "${compose_args[@]}" ps
 
-health_check
+health_check "$style"
 
 port="${JOBSEARCH_PORT:-3020}"
 echo ""
