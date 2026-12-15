@@ -63,7 +63,9 @@ _TAILSCALE_IP_RE = re.compile(
     r"\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"
 )
 _PRIVATE_PATH_RE = re.compile(
-    r"(?:/mnt/[A-Za-z0-9_.-]+/|/Users/(?!user\b|example\b)[A-Za-z0-9_.-]+/)"
+    r"(?:/mnt/[A-Za-z0-9_.-]+/"
+    r"|/Users/(?!user\b|example\b)[A-Za-z0-9_.-]+/"
+    r"|/home/(?!user\b|example\b|runner\b)[A-Za-z0-9_.-]+/)"
 )
 _CONSUMER_EMAIL_RE = re.compile(
     r"\b([A-Za-z0-9._%+-]+)@(gmail|yahoo|icloud|hotmail|outlook|protonmail|me)\.com\b",
