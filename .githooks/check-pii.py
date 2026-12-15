@@ -163,7 +163,15 @@ def _should_skip(filepath: str) -> bool:
 
 def scan_staged(blocklist: list[str]) -> list[str]:
     proc = subprocess.run(
-        ["git", "diff", "--cached", "--unified=0", "--no-color"],
+        [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--cached",
+            "--unified=0",
+            "--no-color",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -188,13 +196,13 @@ def scan_staged(blocklist: list[str]) -> list[str]:
 
 def scan_all(blocklist: list[str]) -> list[str]:
     proc = subprocess.run(
-        ["git", "ls-files"],
+        ["git", "ls-files", "-z"],
         capture_output=True,
         text=True,
         check=True,
     )
     findings: list[str] = []
-    for filepath in proc.stdout.splitlines():
+    for filepath in (p for p in proc.stdout.split("\0") if p):
         if _should_skip(filepath):
             continue
         path = Path(filepath)
