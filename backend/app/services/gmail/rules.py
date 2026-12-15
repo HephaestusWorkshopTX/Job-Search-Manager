@@ -246,7 +246,7 @@ _NON_JOB_SENDER_DOMAINS = {
 }
 
 # Org-name evidence for senders on shared ATS/vendor domains — ADP sends
-# "ExampleOrg ECS Career Opportunities <jobs+…@adp.com>" where the domain
+# "<Org> Career Opportunities <jobs+…@adp.com>" where the domain
 # alone says nothing about the employer. An org matches when every
 # distinctive name token (≥4 chars, non-generic) appears in the sender
 # string; the boost applies only when exactly one watched org matches —

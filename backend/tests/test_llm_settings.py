@@ -74,7 +74,7 @@ class TestLlmSettingsApi:
                     {
                         "name": "gemini",
                         "base_url": "https://g/v1",
-                        "api_key": "AIza-real-key-1234567890",
+                        "api_key": "test-gemini-key-not-real",
                         "model": "m",
                     }
                 ]
@@ -98,7 +98,7 @@ class TestLlmSettingsApi:
         profile = session.exec(select(UserProfile)).first()
         session.expire_all()
         profile = session.exec(select(UserProfile)).first()
-        assert profile.llm_providers[0]["api_key"] == "AIza-real-key-1234567890"
+        assert profile.llm_providers[0]["api_key"] == "test-gemini-key-not-real"
         assert profile.llm_providers[0]["model"] == "m2"
 
     def test_empty_list_clears_override(self, client: TestClient, session: Session, monkeypatch) -> None:

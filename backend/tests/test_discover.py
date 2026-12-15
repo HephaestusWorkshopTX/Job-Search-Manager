@@ -146,5 +146,5 @@ class TestDiscover:
         assert result.careers_url is None
 
     def test_blocks_ip_literal_domain(self) -> None:
-        result = discover_careers_url("192.168.1.1", client=_Client({}))
+        result = discover_careers_url("192.0.2.1", client=_Client({}))
         assert result.careers_url is None

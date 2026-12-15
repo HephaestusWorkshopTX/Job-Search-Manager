@@ -300,23 +300,23 @@ class TestIsJobRelated:
     def test_watched_org_name_in_sender_scores_as_watched(self) -> None:
         # ADP sends tracked-org mail from jobs+…@adp.com — the domain is
         # shared, but the display name carries the employer.
-        orgs = {"ExampleOrg ECS Federal", "Meridian Associates"}
+        orgs = {"Northstar ATG Federal", "Meridian Associates"}
         sender = (
-            "ExampleOrg ECS Career Opportunities "
+            "Northstar ATG Career Opportunities "
             "<jobs+0167b7f21fb0462b9a359e2a1539e11b@adp.com>"
         )
         # Without org names this scores 2 (snippet + recruiter local) —
         # below threshold, review-queue only.
-        assert not is_job_related(sender, "Employment Update - ExampleOrg ECS", "")
+        assert not is_job_related(sender, "Employment Update - Northstar ATG", "")
         assert is_job_related(
-            sender, "Employment Update - ExampleOrg ECS", "", (), False, (), (), orgs
+            sender, "Employment Update - Northstar ATG", "", (), False, (), (), orgs
         )
         # A different tracked org's name does not match.
         assert not is_job_related(
             "Meridian Associates <jobs+x@adp.com>",
             "Employment Update",
             "",
-            (), False, (), (), {"ExampleOrg ECS Federal"},
+            (), False, (), (), {"Northstar ATG Federal"},
         )
 
     def test_watched_org_name_requires_unique_match(self) -> None:
@@ -342,10 +342,10 @@ class TestIsJobRelated:
 
     def test_watched_org_name_still_drops_lifecycle_subjects(self) -> None:
         assert not is_job_related(
-            "ExampleOrg ECS Career Opportunities <jobs+x@adp.com>",
+            "Northstar ATG Career Opportunities <jobs+x@adp.com>",
             "Your application process is incomplete",
             "",
-            (), False, (), (), {"ExampleOrg ECS Federal"},
+            (), False, (), (), {"Northstar ATG Federal"},
         )
 
 
