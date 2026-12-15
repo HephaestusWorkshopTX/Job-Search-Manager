@@ -31,7 +31,7 @@ Overview (founding, headquarters, type, ownership), Leadership
 Operational Overview (revenue, employees, markets served),
 Business Model & Channels (direct selling, e-commerce, etc.)
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 NAICS Codes / Industry Classifications, Current Strategic
 Priorities or Risks (based on recent credible reports)
@@ -85,7 +85,7 @@ For each trend:
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Provide a concise, descriptive title (in bold).
 Include quantitative or factual evidence drawn from
@@ -137,7 +137,7 @@ confident, and human—avoid clichés, filler, or restating the resume.
 Use a standard U.S. business letter format with placeholders when
 data are missing.
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 {Insert or attach Resume & Job Description}
 
@@ -212,7 +212,7 @@ recruiters to scan.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 you with my resume to help you create 3 distinct sections no
 more than 2600 characters. Structure the About section in 3
@@ -251,7 +251,7 @@ opportunities I’m seeking.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 • Maintain a confident, professional tone—avoid phrases like
 “take a chance on me.”
@@ -285,7 +285,7 @@ desperate.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Ends with a clear call to action, inviting my network to connect
 or refer me.
@@ -334,7 +334,7 @@ you have created yourself]
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Summarize Job
 Description
@@ -378,7 +378,7 @@ above role. Write an interview answer to the above question
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 and tailor the answer to my own background and experience
 based on my resume. Use examples from the resume to
@@ -417,7 +417,7 @@ questions into account when asking your next question. After my
 response has been submitted, ask the next question (and wait
 for my reply to ask the next one). After each response,
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 summarize what you are hearing to make sure you understand
 me before asking your next question.
@@ -480,7 +480,7 @@ Lean into being direct when it is important information.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Link STAR Stories to
 Clifton Strengths
@@ -535,7 +535,7 @@ listed in your database with a one sentence description
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Step 3- Search a salary
 across industries for your
@@ -598,7 +598,7 @@ from that knowledge file and open it in Canvas.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Job
 Descripti
@@ -688,7 +688,7 @@ background in{ specify functional expertise}".
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Create a
 professi
@@ -772,7 +772,7 @@ Adapt the process to the chosen method
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Full
 Linkedin
@@ -858,7 +858,7 @@ fact.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Evaluate how effectively the profile signals relevance for appropriate
 recruiter searches.
@@ -908,7 +908,7 @@ contains high-value search terminology,
 communicates a coherent professional identity,
 provides some indication of value or business outcome,
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 •
 
@@ -950,7 +950,7 @@ Who is this person?
 What executive level are they?
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 What are they especially good at?
 What types of roles could they fill?
@@ -1003,7 +1003,7 @@ Prefer concise paragraphs over dense blocks of text.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Evaluate whether the candidate uses approximately three to five highvalue proof points, where appropriate.
 These proof points should be deliberately selected to validate the
@@ -1043,7 +1043,7 @@ outcomes, or similar measurable business results.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Do not automatically reward a profile for containing more numbers.
 Evaluate whether the metrics:
@@ -1090,7 +1090,7 @@ ChatGPT for Job Search Success
 establishes business context quickly,
 communicates executive scope,
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 •
 •
@@ -1147,7 +1147,7 @@ retained,
 subordinated,
 or repositioned.
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 9. Differentiation
 Identify what makes the candidate distinctive relative to other senior
@@ -1199,7 +1199,7 @@ selling.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 11. Comparative Profile Analysis
 When multiple LinkedIn profiles are supplied, compare them without
@@ -1238,7 +1238,7 @@ Do not recommend imitation for its own sake.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 For the focal candidate, prioritize recommendations that improve both
 recruiter understanding and search relevance while preserving genuine
@@ -1301,7 +1301,7 @@ What creates unnecessary noise or ambiguity
 What should definitely be retained
 What should be changed, reduced, or repositioned
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 When making recommendations, explain why the change matters
 from either the searchability perspective, the human-recruiter
@@ -1358,7 +1358,7 @@ Google Sheet:
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Destination tab:
 [INSERT DESTINATION TAB NAME]
@@ -1396,7 +1396,7 @@ alerts, or specific follow-up actions.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Do not include generic promotions,
 unrelated newsletters, retail emails, travel
@@ -1436,7 +1436,7 @@ newer_than:3d (interview OR "phone
 screen" OR "video interview" OR "hiring
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 manager interview" OR "schedule a call"
 OR "availability" OR "calendar" OR "next
@@ -1473,7 +1473,7 @@ Duplicate Prevention
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Before adding a new row, check the
 existing destination tab for duplicate or
@@ -1517,7 +1517,7 @@ Networking Contact
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Email Subject
 Email Thread Summary
@@ -1560,7 +1560,7 @@ job seeker’s stated goals.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 High — strong fit for the job seeker’s
 target role, level, industry, location,
@@ -1598,7 +1598,7 @@ Step
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 After updating the Google Sheet, review
 only the rows that were added or updated
@@ -1636,7 +1636,7 @@ time, use that time.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 If no time is specified, create the reminder
 at [INSERT DEFAULT REMINDER TIME] in
@@ -1676,7 +1676,7 @@ Number of relevant job-search items
 found
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 Number of new rows added to the Google
 Sheet
@@ -1700,6 +1700,6 @@ items.
 
 ChatGPT for Job Search Success
 
-http://linkedin.com/in/example-handle
+http://linkedin.com/in/alexrivera
 
 
