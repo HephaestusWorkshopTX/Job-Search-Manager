@@ -216,6 +216,9 @@ if $SETUP_ONLY; then
   exit 0
 fi
 
+_caller_caddy_style="${CADDY_STYLE:-}"
+_caller_jobsearch_port="${JOBSEARCH_PORT:-}"
+
 bootstrap_files
 
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
@@ -223,6 +226,13 @@ if [[ -f "$SCRIPT_DIR/.env" ]]; then
   # shellcheck disable=SC1091
   source "$SCRIPT_DIR/.env"
   set +a
+fi
+
+if [[ -n "$_caller_caddy_style" ]]; then
+  export CADDY_STYLE="$_caller_caddy_style"
+fi
+if [[ -n "$_caller_jobsearch_port" ]]; then
+  export JOBSEARCH_PORT="$_caller_jobsearch_port"
 fi
 
 check_docker
