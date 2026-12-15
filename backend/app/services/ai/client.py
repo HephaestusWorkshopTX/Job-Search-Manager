@@ -100,7 +100,7 @@ def _providers_from_env() -> list[LLMProvider]:
     if base_url and model:
         return [
             LLMProvider(
-                name=os.environ.get("LLM_PROVIDER_NAME", "default"),
+                name=os.environ.get("LLM_PROVIDER_NAME", "").strip() or "default",
                 base_url=base_url,
                 api_key=os.environ.get("LLM_API_KEY", ""),
                 model=model,

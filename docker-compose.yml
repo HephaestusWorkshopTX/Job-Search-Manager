@@ -26,7 +26,7 @@ services:
       JOB_SOURCES_INTERVAL_HOURS: ${JOB_SOURCES_INTERVAL_HOURS:-6}
       # LLM provider chain (JSON list, see .env.example)
       LLM_PROVIDERS: ${LLM_PROVIDERS:-}
-      LLM_PROVIDER_NAME: ${LLM_PROVIDER_NAME:-}
+      LLM_PROVIDER_NAME: ${LLM_PROVIDER_NAME:-default}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}

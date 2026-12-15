@@ -42,7 +42,8 @@ def _data_dir() -> Path:
 
 
 def token_path() -> Path:
-    return Path(os.environ.get("GMAIL_TOKEN_FILE", _data_dir() / "gmail_token.json"))
+    override = os.environ.get("GMAIL_TOKEN_FILE", "").strip()
+    return Path(override) if override else _data_dir() / "gmail_token.json"
 
 
 def _state_path() -> Path:
