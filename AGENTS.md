@@ -52,8 +52,10 @@ extend it.
   distinct responsibilities); no `any`.
 - Every async control shows pending + settled (success/error) state — see
   workspace `ui-interaction-feedback.md`.
-- SQLite DB and `data/` are gitignored runtime state; never commit `.env` or
-  `archive/legacy-cli/res/config.json` contents (may hold keys).
+- SQLite DB and `data/` are gitignored runtime state; never commit `.env`,
+  `.pii-blocklist`, or `archive/legacy-cli/res/config.json` contents (may hold
+  keys or personal settings). Enable the repo pre-commit PII hook locally with
+  `git config core.hooksPath .githooks`.
 - LLM prompt templates live in `prompts/` — the future `services/ai/` layer
   loads them; keep `{placeholder}` convention.
 

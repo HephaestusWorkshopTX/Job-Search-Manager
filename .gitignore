@@ -1,5 +1,6 @@
 # Secrets and local config
 .env
+.pii-blocklist
 res/config.json
 res/config.example.json
 config.json
