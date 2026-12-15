@@ -7,7 +7,8 @@ import {
   SelectInput,
   TextField,
 } from './profile-fields'
-import { LocationTargets, summarizeTargeting } from './location-targets'
+import { LocationTargets } from './location-targets'
+import { summarizeTargeting } from './location-targets-model'
 import { TrackedOrgs } from './TrackedOrgs'
 
 interface ProfileForm {

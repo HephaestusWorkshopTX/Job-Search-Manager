@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { LLMProviderSetting, LLMSettings } from '../types'
 
@@ -31,15 +31,23 @@ export function LlmProviders() {
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
-    const s = await api.getLlmSettings()
-    setSettings(s)
-    setDraft(s.providers.map(toDraft))
-  }, [])
-
   useEffect(() => {
-    load().catch(() => setSettings({ source: 'env', providers: [] }))
-  }, [load])
+    let cancelled = false
+    api
+      .getLlmSettings()
+      .then((s) => {
+        if (!cancelled) {
+          setSettings(s)
+          setDraft(s.providers.map(toDraft))
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSettings({ source: 'env', providers: [] })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const hasNewApiKey = draft !== null && draft.some((d) => d.api_key.trim() !== '')
   const dirty =

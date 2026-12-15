@@ -34,7 +34,22 @@ export function GmailSettingsCard() {
   }
 
   useEffect(() => {
-    refresh().catch(() => setGmail(null))
+    let cancelled = false
+    Promise.all([api.gmailStatus(), api.getGmailCredentials()])
+      .then(([status, summary]) => {
+        if (cancelled) return
+        setGmail(status)
+        setCreds(summary)
+        setClientId(summary.client_id)
+        setClientSecret('')
+        setRedirectUri(summary.redirect_uri)
+      })
+      .catch(() => {
+        if (!cancelled) setGmail(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const connect = async () => {

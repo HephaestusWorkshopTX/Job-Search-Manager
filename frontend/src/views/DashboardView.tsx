@@ -50,6 +50,7 @@ function StatCard({
 
 export function DashboardView({ applications, threads, loading, error }: DashboardViewProps) {
   const [listings, setListings] = useState<JobListing[] | null>(null)
+  const [now] = useState(() => Date.now())
 
   useEffect(() => {
     api.listListings().then(setListings).catch(() => setListings([]))
@@ -60,7 +61,7 @@ export function DashboardView({ applications, threads, loading, error }: Dashboa
 
   const needsReview = threads.filter((t) => t.needs_review).length
   const newListings = (listings ?? []).filter(
-    (l) => Date.now() - new Date(l.first_seen_at).getTime() < WEEK_MS,
+    (l) => now - new Date(l.first_seen_at).getTime() < WEEK_MS,
   ).length
   const inPlay = applications.filter(
     (a) => a.kind === 'job' && !TERMINAL_STAGES.has(a.stage),

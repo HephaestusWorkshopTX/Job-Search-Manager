@@ -22,14 +22,16 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
   const [syncing, setSyncing] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [unlinkedOnly, setUnlinkedOnly] = useState(false)
-  const [reviewOnly, setReviewOnly] = useState(false)
+  const [reviewOnly, setReviewOnly] = useState(reviewSignal > 0)
+  const [prevReviewSignal, setPrevReviewSignal] = useState(reviewSignal)
   const [activeKind, setActiveKind] = useState<MailKind>('update')
 
   // Header "Review (N)" button bumps reviewSignal — jump straight into
-  // the pending-review queue.
-  useEffect(() => {
+  // the pending-review queue without an extra effect cycle.
+  if (reviewSignal !== prevReviewSignal) {
+    setPrevReviewSignal(reviewSignal)
     if (reviewSignal > 0) setReviewOnly(true)
-  }, [reviewSignal])
+  }
 
   const loadThreads = useCallback(async () => {
     const [threadData, appData, gmailData] = await Promise.all([
@@ -44,9 +46,18 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
-    setError(null)
-    loadThreads()
+    Promise.all([
+      api.listThreads({ unlinkedOnly, review: reviewOnly ? 'pending' : undefined }),
+      api.listApplications(),
+      api.gmailStatus(),
+    ])
+      .then(([threadData, appData, gmailData]) => {
+        if (cancelled) return
+        setError(null)
+        setThreads(threadData)
+        setApplications(appData)
+        setGmail(gmailData)
+      })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load inbox')
       })
@@ -56,7 +67,7 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
     return () => {
       cancelled = true
     }
-  }, [loadThreads])
+  }, [unlinkedOnly, reviewOnly])
 
   const linkThread = async (threadId: number, applicationId: number | null) => {
     setError(null)

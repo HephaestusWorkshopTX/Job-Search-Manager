@@ -63,17 +63,20 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   // Seed edit drafts when a new plan lands (keyed by generation time so
   // re-planning resets unchecked/edited state). Structural ids (s*) and
   // gap-change ids (c*) never collide.
-  useEffect(() => {
-    if (!plan) return
-    setDrafts(
-      Object.fromEntries(
-        [...plan.changes, ...(plan.structural ?? [])].map((c) => [
-          c.id,
-          { checked: true, detail: c.detail },
-        ]),
-      ),
-    )
-  }, [tailored?.generated_at]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [prevGeneratedAt, setPrevGeneratedAt] = useState<string | undefined>(undefined)
+  if (tailored?.generated_at !== prevGeneratedAt) {
+    setPrevGeneratedAt(tailored?.generated_at)
+    if (plan) {
+      setDrafts(
+        Object.fromEntries(
+          [...plan.changes, ...(plan.structural ?? [])].map((c) => [
+            c.id,
+            { checked: true, detail: c.detail },
+          ]),
+        ),
+      )
+    }
+  }
   useEffect(() => {
     api
       .getResume()

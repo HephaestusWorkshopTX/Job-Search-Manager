@@ -219,8 +219,19 @@ export function TrackedOrgs({ onChanged, embedded = false }: TrackedOrgsProps) {
   }, [])
 
   useEffect(() => {
-    load().catch(() => setOrgs([]))
-  }, [load])
+    let cancelled = false
+    Promise.resolve()
+      .then(() => api.listTrackedOrgs())
+      .then((rows) => {
+        if (!cancelled) setOrgs(rows)
+      })
+      .catch(() => {
+        if (!cancelled) setOrgs([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const add = async () => {
     if (!name.trim() || !domain.trim()) return

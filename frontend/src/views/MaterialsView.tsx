@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ApplicationMaterial, MaterialKind } from '../types'
-import { CARD_CLASS, timeAgo } from '../components/jobcard'
+import { CARD_CLASS, timeAgo } from '../components/jobcard-utils'
 
 const KIND_FILTERS: { id: MaterialKind | 'all'; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -45,7 +45,6 @@ export function MaterialsView() {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
     api
       .listMaterials({ kind: kind === 'all' ? undefined : kind, q: q || undefined })
       .then((rows) => {

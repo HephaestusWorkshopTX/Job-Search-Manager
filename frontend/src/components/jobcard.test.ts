@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { locationType } from './jobcard'
+import { locationType } from './jobcard-utils'
 
 describe('locationType', () => {
   it('classifies explicit remote locations', () => {
