@@ -1,0 +1,1 @@
+../../.agents/rules/pre-commit-audit.md
