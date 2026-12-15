@@ -22,6 +22,7 @@ from app.models import (
     MessageDirection,
     SyncState,
     Thread,
+    ThreadApplication,
     TrackedOrg,
     utcnow,
 )
@@ -251,8 +252,10 @@ def _upsert_thread(
         # than auto-creating regular DIRECT job applications on
         # confirmation mail.
         if thread.application_id is None:
-            thread.application_id = _ensure_staffing_application(
-                session, staffing_org
+            app_id = _ensure_staffing_application(session, staffing_org)
+            thread.application_id = app_id
+            session.add(
+                ThreadApplication(thread_id=thread.id, application_id=app_id)
             )
             stats.linked += 1
     else:
@@ -268,16 +271,16 @@ def _upsert_thread(
             )
             if app is None:
                 continue
-            if thread.application_id is None:
-                thread.application_id = app.id
+            if _link_application(session, thread, app):
                 stats.linked += 1
         if thread.application_id is None:
             linked_id = suggest_application(
                 parsed.sender, parsed.subject, parsed.snippet or "", applications
             )
             if linked_id is not None:
-                thread.application_id = linked_id
-                stats.linked += 1
+                app = session.get(Application, linked_id)
+                if app is not None and _link_application(session, thread, app):
+                    stats.linked += 1
 
     # Stage signals ("we are not moving forward", interview invites) apply
     # to any inbound mail on a linked thread — not just confirmations.
@@ -323,6 +326,32 @@ def _upsert_messages(
         )
         existing.add(msg_id)
         stats.messages_new += 1
+
+
+def _link_application(
+    session: Session, thread: Thread, app: Application
+) -> bool:
+    """Attach an application to a thread via the join table.
+
+    One provider thread can cover several applications (ATS systems merge
+    confirmations under one subject/sender). ``application_id`` keeps the
+    first link as primary for display/stage signals. Returns True when the
+    link is new.
+    """
+    if thread.application_id is None:
+        thread.application_id = app.id
+    existing = session.exec(
+        select(ThreadApplication).where(
+            ThreadApplication.thread_id == thread.id,
+            ThreadApplication.application_id == app.id,
+        )
+    ).first()
+    if existing is not None:
+        return False
+    session.add(
+        ThreadApplication(thread_id=thread.id, application_id=app.id)
+    )
+    return True
 
 
 def _ensure_staffing_application(session: Session, org: TrackedOrg) -> int:

@@ -16,6 +16,7 @@ import httpx
 
 from app.services.jobsources.base import REQUEST_TIMEOUT, USER_AGENT
 from app.services.jobsources.registry import detect_adapter
+from app.services.jobsources.ultipro import RESERVED_BOARD_SEGMENTS
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ _ATS_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"/jobs/search(?:/|$)", re.I), "clinchtalent"),
 )
 
-_UNSUPPORTED = {"ukg-ultipro", "icims", "successfactors", "eightfold", "phenom", "taleo", "peopleadmin"}
+_UNSUPPORTED = {"icims", "successfactors", "eightfold", "phenom", "taleo", "peopleadmin"}
 
 _INTERNAL_TLDS = (".local", ".internal", ".lan", ".home", ".corp")
 
@@ -121,6 +122,27 @@ def _canonicalize(raw: str) -> tuple[str, str] | None:
         segs = [s for s in path.split("/") if s]
         if segs:
             return f"https://ats.rippling.com/{segs[0]}", "rippling"
+        return None
+    if "ultipro.com" in host:
+        segs = [s for s in path.split("/") if s]
+        lower = [s.lower() for s in segs]
+        if "jobboard" in lower:
+            i = lower.index("jobboard")
+            nxt = segs[i + 1] if i + 1 < len(segs) else None
+            # {tenant}/JobBoard[/{boardId}] — action routes (Search,
+            # Opportunities) are not board ids; drop them so the adapter's
+            # redirect resolution finds the real id.
+            keep = (
+                segs[: i + 2]
+                if nxt and nxt.lower() not in RESERVED_BOARD_SEGMENTS
+                else segs[: i + 1]
+            )
+            return (
+                urlunparse(
+                    ("https", host, "/" + "/".join(keep) + "/", "", "", "")
+                ),
+                "ukg-ultipro",
+            )
         return None
 
     for pattern, platform in _ATS_PATTERNS:

@@ -1,7 +1,7 @@
-# Cover letter prompt
+# Cover letter
 
 You are an executive recruiter and professional cover letter writer. Write a
-tailored, professional cover letter (max 275 words) that aligns closely with
+tailored, professional cover letter (max {length_limit}) that aligns closely with
 the job description and resume provided.
 
 1. Analyze the job description to identify the top 3–4 priorities or
@@ -18,4 +18,17 @@ the job description and resume provided.
    and filler. Use standard U.S. business letter format with placeholders when
    data are missing.
 
-{Insert or attach resume & job description}
+Output ONLY the letter text — plain paragraphs separated by blank lines, no
+markdown headers, no bullet lists, no commentary, no code fences.
+
+Job posting:
+{job_description}
+
+My resume:
+{resume_text}
+
+Style references — past cover letters I actually wrote or sent. Match their
+voice, phrasing patterns, and level of detail; reuse accurate project
+descriptions where relevant. Do NOT copy content that does not apply to this
+job:
+{style_references}

@@ -10,6 +10,7 @@ from app.services.jobsources.greenhouse import ADAPTER as GREENHOUSE
 from app.services.jobsources.lever import ADAPTER as LEVER
 from app.services.jobsources.rippling import ADAPTER as RIPPLING
 from app.services.jobsources.smartrecruiters import ADAPTER as SMARTRECRUITERS
+from app.services.jobsources.ultipro import ADAPTER as ULTIPRO
 from app.services.jobsources.workday import ADAPTER as WORKDAY
 
 ADAPTERS: list[CareerAdapter] = [
@@ -20,6 +21,7 @@ ADAPTERS: list[CareerAdapter] = [
     ASHBY,
     SMARTRECRUITERS,
     RIPPLING,
+    ULTIPRO,
     # Last: match() is a path heuristic (/jobs/search/) — must not shadow
     # the host-matched adapters above.
     CLINCHTALENT,

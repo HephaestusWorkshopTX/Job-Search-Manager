@@ -16,8 +16,8 @@ vi.mock('../api', () => ({
 
 const initialOrg = {
   id: 7,
-  name: 'ECS',
-  domain: 'exampletech.com',
+  name: 'NexaTech',
+  domain: 'nexatech.example',
   domain_aliases: null,
   careers_url: null,
   is_staffing: false,
@@ -31,9 +31,9 @@ describe('TrackedOrgs inline editing', () => {
     vi.mocked(api.listTrackedOrgs).mockResolvedValue([initialOrg])
     vi.mocked(api.updateTrackedOrg).mockResolvedValue({
       ...initialOrg,
-      name: 'ExampleOrg (ECS)',
-      domain: 'exampleorg.com',
-      domain_aliases: 'exampletech.com',
+      name: 'Vantage Group (NexaTech)',
+      domain: 'vantagegroup.example',
+      domain_aliases: 'nexatech.example',
     })
   })
 
@@ -50,17 +50,17 @@ describe('TrackedOrgs inline editing', () => {
     const aliasInput = screen.getByLabelText(/edit alias domains/i)
 
     await user.clear(nameInput)
-    await user.type(nameInput, 'ExampleOrg (ECS)')
+    await user.type(nameInput, 'Vantage Group (NexaTech)')
     await user.clear(domainInput)
-    await user.type(domainInput, 'exampleorg.com')
-    await user.type(aliasInput, 'exampletech.com')
+    await user.type(domainInput, 'vantagegroup.example')
+    await user.type(aliasInput, 'nexatech.example')
     await user.click(screen.getByRole('button', { name: /^save$/i }))
 
     await waitFor(() => {
       expect(api.updateTrackedOrg).toHaveBeenCalledWith(7, {
-        name: 'ExampleOrg (ECS)',
-        domain: 'exampleorg.com',
-        domain_aliases: 'exampletech.com',
+        name: 'Vantage Group (NexaTech)',
+        domain: 'vantagegroup.example',
+        domain_aliases: 'nexatech.example',
         careers_url: null,
         is_staffing: false,
         is_consulting: false,
@@ -84,7 +84,7 @@ describe('TrackedOrgs inline editing', () => {
 
     await waitFor(() => {
       expect(api.createApplication).toHaveBeenCalledWith({
-        company: 'ECS',
+        company: 'NexaTech',
         role: 'Staffing',
         source: 'direct',
         stage: 'saved',

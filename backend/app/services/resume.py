@@ -254,12 +254,76 @@ def _pdf_text(data: bytes) -> str:
     return "\n".join(page.extract_text() or "" for page in reader.pages)
 
 
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_RTF_MAGIC = b"{\\rtf"
+_HTML_MAGIC_RE = re.compile(rb"<\s*(?:!doctype\s+html|html|head|body)[\s>]", re.I)
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:p|div|br|li|ul|ol|tr|table|h[1-6]|blockquote|pre|section|article)[^>]*>",
+    re.I,
+)
+_SCRIPT_STYLE_RE = re.compile(
+    r"<(script|style)[^>]*>.*?</\1>", re.I | re.S
+)
+
+
 def _docx_text(data: bytes) -> str:
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
-    except (zipfile.BadZipFile, KeyError) as exc:
-        raise ValueError("could not read .docx file") from exc
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return _non_zip_text(data)
+    with archive:
+        try:
+            xml = archive.read("word/document.xml").decode("utf-8", errors="replace")
+        except KeyError:
+            raise ValueError(_office_kind(archive)) from None
     # Paragraph boundaries → newlines, then drop all markup.
     xml = xml.replace("</w:p>", "\n").replace("<w:br/>", "\n")
     return unescape(re.sub(r"<[^>]+>", "", xml))
+
+
+def _non_zip_text(data: bytes) -> str:
+    """Content-sniff files wearing a .docx name — HTML pages, plain text,
+    and legacy/foreign formats get an accurate answer instead of a generic
+    'could not read'."""
+    head = data[:4096].lstrip()
+    if data[:8] == _OLE2_MAGIC:
+        raise ValueError(
+            "not a readable .docx — this is a legacy .doc or encrypted "
+            "Office file; re-save it as .docx or .pdf"
+        )
+    if head.startswith(_RTF_MAGIC):
+        raise ValueError(
+            "not a readable .docx — this is an RTF file; re-save it as "
+            ".docx, .pdf, or .txt"
+        )
+    if _HTML_MAGIC_RE.search(head):
+        html = data.decode("utf-8", errors="replace")
+        html = _SCRIPT_STYLE_RE.sub(" ", html)
+        html = _BLOCK_TAG_RE.sub("\n", html)
+        return unescape(re.sub(r"<[^>]+>", "", html))
+    if head.startswith(b"%PDF"):
+        return _pdf_text(data)
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(
+            "could not read .docx file — the file is not a valid Office "
+            "document; re-save it as .docx or .pdf"
+        ) from None
+
+
+def _office_kind(archive: zipfile.ZipFile) -> str:
+    """Name the actual Office type when a zip lacks word/document.xml."""
+    names = archive.namelist()
+    if any(n.startswith("word/") for n in names):
+        return "could not read .docx file — document.xml is missing or the file is corrupt"
+    if any(n.startswith("xl/") for n in names):
+        return "this is an Excel workbook (.xlsx), not a Word document"
+    if any(n.startswith("ppt/") for n in names):
+        return "this is a PowerPoint file (.pptx), not a Word document"
+    return "could not read .docx file — not a Word document"

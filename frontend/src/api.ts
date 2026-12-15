@@ -3,6 +3,7 @@ import type {
   ApplicationKind,
   BlockedSender,
   ApplicationMaterial,
+  MaterialUploadResult,
   ApplicationStage,
   FormatFinding,
   GmailCredentialsSummary,
@@ -170,6 +171,14 @@ export const api = {
   enrichStatus: () =>
     request<{ running: boolean; done: number; total: number; errors: number }>('/listings/enrich/status'),
   getListing: (id: number) => request<JobListing>(`/listings/${id}`),
+  updateListing: (
+    id: number,
+    patch: Partial<Pick<JobListing, 'title' | 'company' | 'url' | 'location'>>,
+  ) =>
+    request<JobListing>(`/listings/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   analyzeListing: (id: number, force = false) =>
     request<JobListing>(`/listings/${id}/analyze${force ? '?force=true' : ''}`, {
       method: 'POST',
@@ -187,6 +196,15 @@ export const api = {
   listingResumeDocxUrl: (id: number) => `/api/listings/${id}/resume.docx`,
   updateListingResume: (id: number, markdown: string) =>
     request<JobListing>(`/listings/${id}/resume`, {
+      method: 'PUT',
+      body: JSON.stringify({ markdown }),
+    }),
+  generateCoverLetter: (id: number, force = false) =>
+    request<JobListing>(`/listings/${id}/cover-letter${force ? '?force=true' : ''}`, {
+      method: 'POST',
+    }),
+  updateListingCoverLetter: (id: number, markdown: string) =>
+    request<JobListing>(`/listings/${id}/cover-letter`, {
       method: 'PUT',
       body: JSON.stringify({ markdown }),
     }),
@@ -215,6 +233,9 @@ export const api = {
   deleteResume: () =>
     request<UserProfile>('/profile/resume', { method: 'DELETE' }),
   resumeDownloadUrl: () => '/api/profile/resume/download',
+  resumeBackupUrl: () => '/api/profile/resume/backup/download',
+  restoreResumeBackup: () =>
+    request<UserProfile>('/profile/resume/restore', { method: 'POST' }),
   resumePreviewUrl: () => '/api/profile/resume/preview.docx',
   resumeFormatReport: () =>
     request<{ is_docx: boolean; findings: FormatFinding[] }>(
@@ -245,7 +266,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
-  uploadMaterials: async (files: File[], kind: MaterialKind): Promise<ApplicationMaterial[]> => {
+  uploadMaterials: async (files: File[], kind: MaterialKind | 'auto'): Promise<MaterialUploadResult> => {
     const form = new FormData()
     for (const file of files) form.append('files', file)
     form.append('kind', kind)
@@ -253,7 +274,7 @@ export const api = {
     if (!response.ok) {
       throw new Error(`Request failed (${response.status}): ${await response.text()}`)
     }
-    return response.json() as Promise<ApplicationMaterial[]>
+    return response.json() as Promise<MaterialUploadResult>
   },
   updateMaterial: (id: number, patch: Partial<ApplicationMaterial>) =>
     request<ApplicationMaterial>(`/materials/${id}`, {

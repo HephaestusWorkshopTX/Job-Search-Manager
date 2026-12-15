@@ -10,6 +10,7 @@ import { PipelineView } from './views/PipelineView'
 import { ProfileView } from './views/ProfileView'
 import { SettingsView } from './views/SettingsView'
 import { Logo } from './components/Logo'
+import { DetailHost, type DetailRef } from './components/DetailHost'
 
 type Tab = 'dashboard' | 'pipeline' | 'staffing' | 'jobs' | 'materials' | 'inbox' | 'profile' | 'settings'
 
@@ -33,8 +34,21 @@ function tabFromHash(): Tab {
   return TAB_IDS.has(hash) ? (hash as Tab) : 'dashboard'
 }
 
+const DETAIL_HASH_RE = /^#(listing|application)\/(\d+)/
+
+function detailFromHash(): DetailRef | null {
+  const match = window.location.hash.match(DETAIL_HASH_RE)
+  if (!match) return null
+  return {
+    kind: match[1] === 'listing' ? 'listing' : 'application',
+    id: Number(match[2]),
+  }
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>(tabFromHash)
+  const [detailRef, setDetailRef] = useState<DetailRef | null>(detailFromHash)
+  const [jobsRefresh, setJobsRefresh] = useState(0)
   const [threads, setThreads] = useState<Thread[]>([])
   const [threadsError, setThreadsError] = useState<string | null>(null)
   const [pendingReview, setPendingReview] = useState(0)
@@ -56,10 +70,31 @@ export default function App() {
   }, [tab])
 
   useEffect(() => {
-    const onHashChange = () => setTab(tabFromHash())
+    const onHashChange = () => {
+      const detail = detailFromHash()
+      if (detail) {
+        setDetailRef(detail)
+        return
+      }
+      setDetailRef(null)
+      setTab(tabFromHash())
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
+
+  const closeDetail = () => {
+    setDetailRef(null)
+    history.replaceState(null, '', `#${tab}`)
+  }
+
+  const onDetailChanged = () => {
+    if (detailRef?.kind === 'application') {
+      void pipeline.refresh()
+    } else {
+      setJobsRefresh((n) => n + 1)
+    }
+  }
 
   // Unclassified-email badge on the Email tab — polls so new borderline
   // mail surfaces without a manual refresh.
@@ -85,7 +120,10 @@ export default function App() {
           {TABS.map(({ id, label }) => (
             <button
               key={id}
-              onClick={() => setTab(id)}
+              onClick={() => {
+                setDetailRef(null)
+                setTab(id)
+              }}
               className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
                 tab === id
                   ? 'bg-neutral-800 text-white'
@@ -99,6 +137,7 @@ export default function App() {
         {pendingReview > 0 && (
           <button
             onClick={() => {
+              setDetailRef(null)
               setTab('inbox')
               setReviewSignal((n) => n + 1)
             }}
@@ -146,9 +185,16 @@ export default function App() {
           />
         )}
         {tab === 'inbox' && <InboxView reviewSignal={reviewSignal} />}
-        {tab === 'jobs' && <JobsView />}
+        {tab === 'jobs' && <JobsView refreshSignal={jobsRefresh} />}
         {tab === 'materials' && <MaterialsView />}
       </main>
+      {detailRef && (
+        <DetailHost
+          detail={detailRef}
+          onClose={closeDetail}
+          onChanged={onDetailChanged}
+        />
+      )}
     </div>
   )
 }

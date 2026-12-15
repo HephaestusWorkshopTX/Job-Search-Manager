@@ -12,6 +12,7 @@ from app.models import (
     ApplicationUpdate,
     JobListing,
     JobListingRead,
+    ThreadApplication,
     utcnow,
 )
 from app.services.ai import llm_available
@@ -155,5 +156,11 @@ def delete_application(
     application = session.get(Application, application_id)
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found")
+    for link in session.exec(
+        select(ThreadApplication).where(
+            ThreadApplication.application_id == application_id
+        )
+    ).all():
+        session.delete(link)
     session.delete(application)
     session.commit()

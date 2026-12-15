@@ -19,8 +19,10 @@ from app.models import (
     JobListingRead,
     JobSource,
     ListingStatus,
+    ListingUpdate,
     ResumeApplyIn,
     ResumeMarkdownIn,
+    ThreadApplication,
     TrackedOrg,
     UserProfile,
     utcnow,
@@ -28,6 +30,7 @@ from app.models import (
 from app.services.ai import llm_available
 from app.services.ai.analysis import analyze_listing
 from app.services.ai.embeddings import similarity_scores
+from app.services.ai.coverletter import generate_cover_letter
 from app.services.ai.tailor import apply_tailored_resume, generate_tailored_resume
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.feedback import FeedbackIndex
@@ -98,6 +101,54 @@ _enrich_state: dict = {"running": False, "done": 0, "total": 0, "errors": 0}
 _enrich_lock = threading.Lock()
 
 
+def _norm_key(value: str | None) -> str:
+    return " ".join((value or "").lower().split())
+
+
+def _tracked_app_index(
+    session: Session,
+) -> tuple[dict[str, int], dict[tuple[str, str], int]]:
+    """Maps for duplicate detection: normalized URL → app id and
+    (company, role) → app id, first application wins."""
+    url_map: dict[str, int] = {}
+    pair_map: dict[tuple[str, str], int] = {}
+    for app in session.exec(select(Application)).all():
+        if app.id is None:
+            continue
+        if app.url:
+            url_map.setdefault(_norm_key(app.url), app.id)
+        pair_map.setdefault(
+            (_norm_key(app.company), _norm_key(app.role)), app.id
+        )
+    return url_map, pair_map
+
+
+def _already_in_pipeline(
+    listing: JobListing,
+    url_map: dict[str, int],
+    pair_map: dict[tuple[str, str], int],
+) -> bool:
+    """True when a different application already tracks this job — same
+    posting URL or same company+title. The listing's own linked app is
+    excluded so a saved listing doesn't flag itself."""
+    own = listing.application_id
+    candidates = (
+        url_map.get(_norm_key(listing.url)),
+        pair_map.get((_norm_key(listing.company), _norm_key(listing.title))),
+    )
+    return any(app_id is not None and app_id != own for app_id in candidates)
+
+
+def _listing_read(
+    listing: JobListing,
+    url_map: dict[str, int],
+    pair_map: dict[tuple[str, str], int],
+) -> JobListingRead:
+    read = JobListingRead.model_validate(listing)
+    read.already_in_pipeline = _already_in_pipeline(listing, url_map, pair_map)
+    return read
+
+
 @router.get("", response_model=list[JobListingRead])
 def list_listings(
     status: ListingStatus | None = None,
@@ -121,7 +172,9 @@ def list_listings(
             | JobListing.company.ilike(like)
             | JobListing.location.ilike(like)
         )
-    return list(session.exec(statement).all())
+    listings = list(session.exec(statement).all())
+    url_map, pair_map = _tracked_app_index(session)
+    return [_listing_read(l, url_map, pair_map) for l in listings]
 
 
 @router.post("/poll")
@@ -468,10 +521,47 @@ def _enrich_worker() -> None:
 @router.get("/{listing_id}", response_model=JobListingRead)
 def get_listing(
     listing_id: int, session: Session = Depends(get_session)
-) -> JobListing:
+) -> JobListingRead:
     listing = session.get(JobListing, listing_id)
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing not found")
+    url_map, pair_map = _tracked_app_index(session)
+    return _listing_read(listing, url_map, pair_map)
+
+
+@router.patch("/{listing_id}", response_model=JobListingRead)
+def update_listing(
+    listing_id: int,
+    payload: ListingUpdate,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Hand-edit a listing's title/company/url/location — scraped values
+    are occasionally wrong or truncated and can't be fixed at the source."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    changes = {
+        k: (v.strip() if isinstance(v, str) else v)
+        for k, v in payload.model_dump(exclude_unset=True).items()
+    }
+    if "url" in changes and not changes["url"]:
+        raise HTTPException(status_code=422, detail="url cannot be blank")
+    if "url" in changes:
+        clash = session.exec(
+            select(JobListing).where(
+                JobListing.url == changes["url"],
+                JobListing.id != listing_id,
+            )
+        ).first()
+        if clash is not None:
+            raise HTTPException(
+                status_code=409, detail="another listing already uses this URL"
+            )
+    for field, value in changes.items():
+        setattr(listing, field, value)
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
     return listing
 
 
@@ -590,6 +680,57 @@ def update_listing_resume(
     return listing
 
 
+@router.post("/{listing_id}/cover-letter", response_model=JobListingRead)
+def generate_listing_cover_letter(
+    listing_id: int,
+    background_tasks: BackgroundTasks,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Kick off cover-letter generation for this listing.
+
+    Same background + poll protocol as match analysis and resume
+    tailoring: returns immediately with cover_letter.status="running";
+    the UI refetches the listing until status settles.
+    """
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if not llm_available():
+        raise HTTPException(status_code=503, detail="no LLM provider configured")
+    existing = listing.cover_letter or {}
+    if existing.get("status") == "running" and not _stale_running(existing) and not force:
+        return listing
+    listing.cover_letter = {"status": "running", "started_at": utcnow().isoformat()}
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    background_tasks.add_task(generate_cover_letter, listing_id)
+    return listing
+
+
+@router.put("/{listing_id}/cover-letter", response_model=JobListingRead)
+def update_listing_cover_letter(
+    listing_id: int,
+    payload: ResumeMarkdownIn,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Persist hand edits to a generated cover letter."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    letter = dict(listing.cover_letter or {})
+    if letter.get("status") != "done":
+        raise HTTPException(status_code=409, detail="no cover letter to edit")
+    letter["markdown"] = payload.markdown
+    letter["edited_at"] = utcnow().isoformat()
+    listing.cover_letter = letter
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    return listing
+
+
 @router.get("/{listing_id}/resume.pdf")
 def listing_resume_pdf(
     listing_id: int, session: Session = Depends(get_session)
@@ -602,10 +743,20 @@ def listing_resume_pdf(
     markdown_text = tailored.get("markdown")
     if tailored.get("status") != "done" or not markdown_text:
         raise HTTPException(status_code=409, detail="no tailored resume yet")
+    from app.services import resume_docx, resume_style
     from app.services.resume_pdf import markdown_to_pdf
 
+    # Ruleset path when a .docx master exists — PDF mirrors the docx
+    # export's role-based formatting; otherwise legacy markdown render.
+    profile = session.exec(select(UserProfile)).first()
+    template = resume_docx.template_path(profile)
+    ruleset = (
+        resume_style.ruleset_for(template)
+        if template is not None and template.suffix == ".docx"
+        else None
+    )
     return Response(
-        content=markdown_to_pdf(markdown_text),
+        content=markdown_to_pdf(markdown_text, ruleset),
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="tailored-resume.pdf"'},
     )
@@ -639,7 +790,16 @@ def listing_resume_docx(
             ),
         )
     try:
-        data = resume_docx.markdown_to_docx(markdown_text, template)
+        # The ruleset harvested from the master maps markdown
+        # structure onto semantic roles — deterministic styling that
+        # doesn't depend on content matching.
+        from app.services import resume_style
+
+        data = resume_docx.markdown_to_docx(
+            markdown_text,
+            template,
+            ruleset=resume_style.ruleset_for(template),
+        )
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"docx export failed: {exc}"
@@ -671,6 +831,14 @@ def save_listing(
                 session.add(listing)
                 session.commit()
             return existing
+    # The same job can arrive as a second listing (different board, reposted
+    # URL) — refuse to create a duplicate pipeline entry.
+    url_map, pair_map = _tracked_app_index(session)
+    if _already_in_pipeline(listing, url_map, pair_map):
+        raise HTTPException(
+            status_code=409,
+            detail="this job is already in the pipeline",
+        )
     application = Application(
         company=listing.company,
         role=listing.title,
@@ -715,6 +883,12 @@ def unsave_listing(
             detail="application has progressed — manage it from the pipeline",
         )
     if application is not None:
+        for link in session.exec(
+            select(ThreadApplication).where(
+                ThreadApplication.application_id == application.id
+            )
+        ).all():
+            session.delete(link)
         session.delete(application)
     listing.application_id = None
     listing.status = ListingStatus.NEW

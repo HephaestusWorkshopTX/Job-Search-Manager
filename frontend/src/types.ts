@@ -83,6 +83,7 @@ export interface Thread {
   subject: string
   counterpart: string | null
   application_id: number | null
+  application_ids: number[]
   snippet: string | null
   last_message_at: string
   match_score: number
@@ -143,6 +144,9 @@ export interface UserProfile {
   missing_skills?: string[] | null
   /** Qualifications held but not resume-worthy — satisfy JD requirements. */
   confirmed_skills?: string[] | null
+  /** Length targets injected into the resume/cover-letter writer prompts. */
+  resume_length_limit?: string | null
+  cover_letter_length_limit?: string | null
   updated_at: string
 }
 
@@ -223,6 +227,18 @@ export interface ResumeChange {
   detail: string
 }
 
+export interface CoverLetter {
+  status: 'running' | 'done' | 'error'
+  /** Which step is running — currently always 'writing'. */
+  stage?: string
+  started_at?: string
+  generated_at?: string
+  error?: string
+  markdown?: string
+  /** Hash of the resume the letter was written against — staleness signal. */
+  resume_fingerprint?: string | null
+}
+
 export interface TailoredResume {
   status: 'running' | 'review' | 'done' | 'error'
   /** Which step is running — 'analyzing' | 'planning' | 'writing'. */
@@ -258,12 +274,16 @@ export interface JobListing {
   match_analysis: MatchAnalysis | null
   /** LLM-generated tailored resume in Markdown. */
   tailored_resume: TailoredResume | null
+  /** LLM-generated cover letter in plain text/Markdown. */
+  cover_letter: CoverLetter | null
   salary_min: number | null
   salary_max: number | null
   salary_text: string | null
   seniority: string | null
   status: ListingStatus
   tracked_org_id: number | null
+  /** Same job already tracked via a different listing — save is blocked. */
+  already_in_pipeline: boolean
   first_seen_at: string
   last_seen_at: string
 }
@@ -299,4 +319,10 @@ export interface SchedulerSettings {
   gmail_sync_interval_minutes: number
   job_sources_enabled: boolean
   job_sources_interval_hours: number
+}
+
+export interface MaterialUploadResult {
+  materials: ApplicationMaterial[]
+  /** Per-file import failures — "filename: reason". */
+  errors: string[]
 }

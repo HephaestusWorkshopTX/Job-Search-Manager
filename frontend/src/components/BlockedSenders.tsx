@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import type { BlockedSender } from '../types'
+import { TrashIcon } from './badges'
 
 export function BlockedSenders() {
   const [senders, setSenders] = useState<BlockedSender[] | null>(null)
@@ -85,9 +86,11 @@ export function BlockedSenders() {
               <span className="font-mono text-xs text-neutral-300">{s.pattern}</span>
               <button
                 onClick={() => void remove(s.id)}
-                className="text-xs text-neutral-500 hover:text-red-400"
+                aria-label={`Unblock ${s.pattern}`}
+                title="Unblock"
+                className="rounded px-1.5 py-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-red-400"
               >
-                unblock
+                <TrashIcon />
               </button>
             </li>
           ))}

@@ -16,44 +16,45 @@ const TYPE_LABEL: Record<LocationType, string> = {
   onsite: 'On-site',
 }
 
-/** Location text + work-mode badge, e.g. "Irving, TX" [On-site]. */
+/** Location on its own line — text left, work-mode badge right. */
 export function LocationMeta({ location }: { location: string | null | undefined }) {
   const type = locationType(location)
   return (
-    <span className="inline-flex items-center gap-1.5 text-sm text-neutral-300">
+    <div className="flex items-center justify-between gap-3 text-sm text-neutral-300">
       <span>{location ?? 'Location not listed'}</span>
       {type && (
-        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${TYPE_BADGE[type]}`}>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${TYPE_BADGE[type]}`}>
           {TYPE_LABEL[type]}
         </span>
       )}
-    </span>
+    </div>
   )
 }
 
-/** Large resume-match readout — the headline metric on Discover cards. */
+/** Preliminary match — the fast blended estimate (semantic + keywords +
+ *  role domain, adjusted by fit flags). Shown until a match report runs. */
 export function ScoreStat({ score }: { score: number }) {
   return (
     <span
       className={`text-lg font-bold leading-none ${scoreStyle(score)}`}
-      title="Match score — blended estimate (semantic + keywords + role domain), adjusted by fit flags. Not the LLM match report."
+      title="Preliminary match — fast blended estimate, not the LLM match report."
     >
       {score}%
-      <span className="ml-1 text-xs font-normal text-neutral-500">match</span>
+      <span className="ml-1 text-xs font-normal text-neutral-500">prelim match</span>
     </span>
   )
 }
 
-/** LLM report score — the match report's holistic fit judgment, shown
- *  next to the deterministic match score so both are visible. */
+/** Match report score — the LLM report's holistic fit judgment, shown
+ *  next to the preliminary estimate so both are visible. */
 export function ReportScoreStat({ score }: { score: number }) {
   return (
     <span
       className={`text-lg font-bold leading-none ${scoreStyle(score)}`}
-      title="Report score — the match report's holistic fit judgment (LLM verdicts on requirements vs your resume)"
+      title="Match report — the LLM report's holistic fit judgment (requirements vs your resume)"
     >
-      {score}
-      <span className="ml-1 text-xs font-normal text-neutral-500">report</span>
+      {score}%
+      <span className="ml-1 text-xs font-normal text-neutral-500">match report</span>
     </span>
   )
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import { ExternalLinkIcon } from './badges'
+import { ExternalLinkIcon, TrashIcon } from './badges'
 import type { TrackedOrg } from '../types'
 
 interface TrackedOrgsProps {
@@ -190,9 +190,11 @@ function OrgRow({
         </button>
         <button
           onClick={onRemove}
-          className="rounded px-2 py-0.5 text-xs text-neutral-500 hover:bg-neutral-800 hover:text-red-400"
+          aria-label={`Remove ${org.name}`}
+          title="Remove tracked org"
+          className="rounded px-1.5 py-0.5 text-neutral-500 hover:bg-neutral-800 hover:text-red-400"
         >
-          remove
+          <TrashIcon />
         </button>
       </div>
     </li>

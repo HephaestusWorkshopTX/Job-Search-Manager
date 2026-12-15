@@ -18,3 +18,10 @@ body {
   margin: 0 auto;
   max-width: 100%;
 }
+
+/* Spacer paragraphs get an invisible zero-width run stamped white by
+   preview_bytes; shrink the paragraph's strut so the line box follows
+   the run's real (small) mark size instead of the 16px default. */
+.resume-docx-host .docx p:has(> span[style*="color: rgb(255, 255, 255)"]:only-child) {
+  font-size: 1pt;
+}

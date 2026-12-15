@@ -3,6 +3,8 @@ uploaded, generated, or imported, stored as editable text so past
 materials can feed tailored-document generation as style references.
 """
 
+import re
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlmodel import Session, select
 
@@ -13,6 +15,7 @@ from app.models import (
     MaterialKind,
     MaterialRead,
     MaterialUpdate,
+    MaterialUploadResult,
     utcnow,
 )
 from app.services.resume import extract_resume_text
@@ -20,6 +23,23 @@ from app.services.resume import extract_resume_text
 router = APIRouter(prefix="/materials", tags=["materials"])
 
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+_RESUME_NAME_TOKENS = ("resume", "cv", "curriculum", "vitae")
+
+
+def _detect_material_kind(filename: str, text: str) -> MaterialKind:
+    """Classify an uploaded document: filename keywords first, then a
+    content sniff — cover letters open with a 'Dear …' salutation;
+    anything ambiguous defaults to resume."""
+    name = filename.lower()
+    if "cover" in name:
+        return MaterialKind.COVER_LETTER
+    if any(token in name for token in _RESUME_NAME_TOKENS):
+        return MaterialKind.RESUME
+    first_line = next((l.strip() for l in text.splitlines() if l.strip()), "")
+    if re.match(r"dear\b", first_line, re.IGNORECASE):
+        return MaterialKind.COVER_LETTER
+    return MaterialKind.RESUME
 
 
 @router.get("", response_model=list[MaterialRead])
@@ -54,34 +74,51 @@ def create_material(
     return material
 
 
-@router.post("/upload", response_model=list[MaterialRead], status_code=201)
+@router.post("/upload", response_model=MaterialUploadResult, status_code=201)
 async def upload_materials(
     files: list[UploadFile] = File(...),
-    kind: MaterialKind = Form(MaterialKind.RESUME),
+    kind: str = Form("resume"),
     role: str | None = Form(None),
     company: str | None = Form(None),
     notes: str | None = Form(None),
     session: Session = Depends(get_session),
-) -> list[ApplicationMaterial]:
+) -> MaterialUploadResult:
     """Bulk import — pick files from local storage (e.g. the Job Search
-    folder); text is extracted server-side so .docx/.pdf just work."""
+    folder); text is extracted server-side so .docx/.pdf just work.
+    Per-file failures are collected into `errors` so one bad file can't
+    sink the rest of the batch; a batch where nothing imports still 422s.
+    `kind="auto"` classifies each file from its filename/content.
+    """
+    if kind != "auto":
+        try:
+            MaterialKind(kind)
+        except ValueError:
+            raise HTTPException(
+                status_code=422,
+                detail="kind must be 'resume', 'cover_letter', or 'auto'",
+            ) from None
     created: list[ApplicationMaterial] = []
+    errors: list[str] = []
     for upload in files:
         data = await upload.read()
+        filename = upload.filename or "file"
         if len(data) > _MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"{upload.filename} exceeds {_MAX_UPLOAD_BYTES // (1024 * 1024)}MB",
+            errors.append(
+                f"{filename} exceeds {_MAX_UPLOAD_BYTES // (1024 * 1024)}MB"
             )
+            continue
         try:
-            text = extract_resume_text(upload.filename or "file", data)
+            text = extract_resume_text(filename, data)
         except ValueError as exc:
-            raise HTTPException(
-                status_code=422, detail=f"{upload.filename}: {exc}"
-            ) from exc
+            errors.append(f"{filename}: {exc}")
+            continue
         material = ApplicationMaterial(
-            kind=kind,
-            filename=upload.filename or "untitled",
+            kind=(
+                _detect_material_kind(filename, text)
+                if kind == "auto"
+                else MaterialKind(kind)
+            ),
+            filename=filename,
             text=text,
             origin="uploaded",
             role=role,
@@ -90,10 +127,12 @@ async def upload_materials(
         )
         session.add(material)
         created.append(material)
+    if not created:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
     session.commit()
     for material in created:
         session.refresh(material)
-    return created
+    return MaterialUploadResult(materials=created, errors=errors)
 
 
 @router.get("/{material_id}", response_model=MaterialRead)

@@ -11,9 +11,9 @@ from app.models import TrackedOrg, TrackedOrgUpdate
 class TestUpdateTrackedOrg:
     def test_updates_name_domain_and_clears_aliases(self, session: Session) -> None:
         org = TrackedOrg(
-            name="ECS",
-            domain="exampletech.com",
-            domain_aliases="old.exampletech.com",
+            name="NexaTech",
+            domain="nexatech.example",
+            domain_aliases="old.nexatech.example",
         )
         session.add(org)
         session.commit()
@@ -21,32 +21,32 @@ class TestUpdateTrackedOrg:
         updated = update_tracked_org(
             org.id,
             TrackedOrgUpdate(
-                name="ExampleOrg (ECS)",
-                domain="https://ExampleOrg.com/",
+                name="Vantage Group (NexaTech)",
+                domain="https://VantageGroup.example/",
                 domain_aliases="",
             ),
             session=session,
         )
-        assert updated.name == "ExampleOrg (ECS)"
-        assert updated.domain == "exampleorg.com"
+        assert updated.name == "Vantage Group (NexaTech)"
+        assert updated.domain == "vantagegroup.example"
         assert updated.domain_aliases is None
 
     def test_rejects_duplicate_domain(self, session: Session) -> None:
-        first = TrackedOrg(name="ExampleOrg", domain="exampleorg.com")
-        second = TrackedOrg(name="ECS", domain="exampletech.com")
+        first = TrackedOrg(name="Vantage Group", domain="vantagegroup.example")
+        second = TrackedOrg(name="NexaTech", domain="nexatech.example")
         session.add_all([first, second])
         session.commit()
 
         with pytest.raises(HTTPException) as exc:
             update_tracked_org(
                 second.id,
-                TrackedOrgUpdate(domain="exampleorg.com"),
+                TrackedOrgUpdate(domain="vantagegroup.example"),
                 session=session,
             )
         assert exc.value.status_code == 409
 
     def test_marks_org_consulting(self, session: Session) -> None:
-        org = TrackedOrg(name="ExampleCo", domain="examplecoassociates.com")
+        org = TrackedOrg(name="Apex Talent", domain="apextalent.example")
         session.add(org)
         session.commit()
 
@@ -60,7 +60,7 @@ class TestUpdateTrackedOrg:
 
     def test_rejects_staffing_and_consulting_together(self, session: Session) -> None:
         org = TrackedOrg(
-            name="ExampleCo", domain="examplecoassociates.com", is_staffing=True
+            name="Apex Talent", domain="apextalent.example", is_staffing=True
         )
         session.add(org)
         session.commit()

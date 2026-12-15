@@ -110,6 +110,17 @@ def _resume(session: Session) -> tuple[str, str]:
     return cleaned, fingerprint_resume_text(cleaned)
 
 
+DEFAULT_RESUME_LENGTH = "2 pages"
+DEFAULT_COVER_LETTER_LENGTH = "275 words"
+
+
+def _length_limit(session: Session, field: str, default: str) -> str:
+    """Profile-configured generation length target, or the default."""
+    profile = session.exec(select(UserProfile)).first()
+    value = (getattr(profile, field, None) or "").strip() if profile else ""
+    return value or default
+
+
 def _description(session: Session, listing: JobListing) -> str | None:
     """Listing description, fetching the posting page as a fallback and
     caching the text on the row (same rule as match analysis)."""
@@ -313,6 +324,9 @@ def _run_apply(
                         session, MaterialKind.RESUME, listing=listing
                     )
                     or "(none yet — this is the first document)",
+                    length_limit=_length_limit(
+                        session, "resume_length_limit", DEFAULT_RESUME_LENGTH
+                    ),
                 ),
             },
         ],

@@ -152,6 +152,67 @@ class TestListingActions:
         apps = session.exec(select(Application)).all()
         assert len(apps) == 1
 
+    def test_save_rejects_duplicate_via_second_listing(
+        self, client, session: Session
+    ) -> None:
+        """The same job scraped from two boards must not create two
+        pipeline entries — the second save is refused."""
+        first = self._listing(session)
+        client.post(f"/api/listings/{first.id}/save")
+
+        second = JobListing(
+            source="lever",
+            external_id="e2",
+            title="SWE",
+            company="Acme",
+            url="https://y/jobs/2",
+            status=ListingStatus.NEW,
+        )
+        session.add(second)
+        session.commit()
+        session.refresh(second)
+
+        resp = client.post(f"/api/listings/{second.id}/save")
+        assert resp.status_code == 409
+        assert len(session.exec(select(Application)).all()) == 1
+
+    def test_already_in_pipeline_flagged_on_reads(
+        self, client, session: Session
+    ) -> None:
+        first = self._listing(session)
+        client.post(f"/api/listings/{first.id}/save")
+
+        dup = JobListing(
+            source="lever",
+            external_id="e2",
+            title="SWE",
+            company="Acme",
+            url="https://y/jobs/2",
+            status=ListingStatus.NEW,
+        )
+        unrelated = JobListing(
+            source="lever",
+            external_id="e3",
+            title="Designer",
+            company="OtherCo",
+            url="https://y/jobs/3",
+            status=ListingStatus.NEW,
+        )
+        session.add(dup)
+        session.add(unrelated)
+        session.commit()
+
+        by_id = {
+            row["id"]: row["already_in_pipeline"]
+            for row in client.get("/api/listings").json()
+        }
+        assert by_id[first.id] is False  # own link doesn't flag itself
+        assert by_id[dup.id] is True
+        assert by_id[unrelated.id] is False
+
+        detail = client.get(f"/api/listings/{dup.id}").json()
+        assert detail["already_in_pipeline"] is True
+
     def test_dismiss(self, client, session: Session) -> None:
         listing = self._listing(session)
         resp = client.post(f"/api/listings/{listing.id}/dismiss")
@@ -653,3 +714,162 @@ class TestResumeEdit:
             ).status_code
             == 409
         )
+
+
+class TestCoverLetter:
+    _n = 0
+
+    def _listing(self, session: Session, cover_letter: dict | None = None) -> JobListing:
+        TestCoverLetter._n += 1
+        n = TestCoverLetter._n
+        listing = JobListing(
+            source="greenhouse",
+            external_id=f"cl{n}",
+            title="Engineer",
+            company="Acme",
+            url=f"https://x/jobs/cl{n}",
+            description="Need python and kubernetes.",
+            status=ListingStatus.NEW,
+            cover_letter=cover_letter,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return listing
+
+    def test_generate_runs_llm_and_stores_letter(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        import app.services.ai.coverletter as cl_mod
+
+        session.add(UserProfile(email="a@b.c", resume_text="python kubernetes"))
+        listing = self._listing(session)
+        session.commit()
+
+        monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
+        monkeypatch.setattr(
+            cl_mod, "chat", lambda *a, **k: "Dear Hiring Manager,\n\nLetter body."
+        )
+
+        resp = client.post(f"/api/listings/{listing.id}/cover-letter")
+        assert resp.status_code == 200
+
+        session.expire_all()
+        letter = session.get(JobListing, listing.id).cover_letter
+        assert letter["status"] == "done"
+        assert "Dear Hiring Manager" in letter["markdown"]
+        assert letter["resume_fingerprint"]
+
+    def test_generate_no_description_errors(
+        self, client, session: Session, monkeypatch
+    ) -> None:
+        import app.services.ai.coverletter as cl_mod
+
+        session.add(UserProfile(email="a@b.c", resume_text="python"))
+        listing = self._listing(session)
+        listing.description = None
+        session.commit()
+
+        monkeypatch.setattr("app.api.listings.llm_available", lambda: True)
+        monkeypatch.setattr(
+            "app.services.jobsources.fetch_page.fetch_posting_text", lambda url: None
+        )
+
+        resp = client.post(f"/api/listings/{listing.id}/cover-letter")
+        assert resp.status_code == 200
+
+        session.expire_all()
+        letter = session.get(JobListing, listing.id).cover_letter
+        assert letter["status"] == "error"
+        assert "no job description" in letter["error"]
+
+    def test_edit_persists_and_requires_done(
+        self, client, session: Session
+    ) -> None:
+        listing = self._listing(
+            session, {"status": "done", "markdown": "Dear X,\n\nOld"}
+        )
+        resp = client.put(
+            f"/api/listings/{listing.id}/cover-letter",
+            json={"markdown": "Dear Y,\n\nNew"},
+        )
+        assert resp.status_code == 200
+        session.expire_all()
+        letter = session.get(JobListing, listing.id).cover_letter
+        assert letter["markdown"] == "Dear Y,\n\nNew"
+        assert letter["edited_at"]
+
+        fresh = self._listing(session)
+        assert (
+            client.put(
+                f"/api/listings/{fresh.id}/cover-letter", json={"markdown": "# X"}
+            ).status_code
+            == 409
+        )
+
+
+class TestListingUpdate:
+    def _listing(
+        self, session: Session, url: str = "https://x/jobs/1", **kw
+    ) -> JobListing:
+        listing = JobListing(
+            source="greenhouse",
+            external_id=kw.pop("external_id", "e1"),
+            title=kw.pop("title", "SWE"),
+            company=kw.pop("company", "Acme"),
+            url=url,
+            status=ListingStatus.NEW,
+            **kw,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return listing
+
+    def test_update_fields(self, client, session: Session) -> None:
+        listing = self._listing(session)
+        resp = client.patch(
+            f"/api/listings/{listing.id}",
+            json={
+                "title": "Senior SWE",
+                "company": "Acme Corp",
+                "url": "https://x/jobs/1-full",
+                "location": "Remote",
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["title"] == "Senior SWE"
+        assert body["url"] == "https://x/jobs/1-full"
+        assert body["location"] == "Remote"
+
+        session.expire_all()
+        row = session.get(JobListing, listing.id)
+        assert row.title == "Senior SWE"
+
+    def test_partial_update_leaves_other_fields(self, client, session: Session) -> None:
+        listing = self._listing(session, location="Austin, TX")
+        resp = client.patch(
+            f"/api/listings/{listing.id}", json={"location": "Remote"}
+        )
+        assert resp.status_code == 200
+        assert resp.json()["title"] == "SWE"
+        assert resp.json()["location"] == "Remote"
+
+    def test_blank_url_rejected(self, client, session: Session) -> None:
+        listing = self._listing(session)
+        resp = client.patch(
+            f"/api/listings/{listing.id}", json={"url": "   "}
+        )
+        assert resp.status_code == 422
+
+    def test_duplicate_url_conflicts(self, client, session: Session) -> None:
+        self._listing(session, url="https://x/jobs/other", external_id="e2")
+        listing = self._listing(session)
+        resp = client.patch(
+            f"/api/listings/{listing.id}", json={"url": "https://x/jobs/other"}
+        )
+        assert resp.status_code == 409
+
+    def test_missing_listing_404(self, client) -> None:
+        assert client.patch("/api/listings/9999", json={"title": "X"}).status_code == 404

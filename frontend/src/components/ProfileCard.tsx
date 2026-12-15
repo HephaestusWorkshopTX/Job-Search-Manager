@@ -10,6 +10,7 @@ import {
 import { LocationTargets } from './location-targets'
 import { summarizeTargeting } from './location-targets-model'
 import { TrackedOrgs } from './TrackedOrgs'
+import type { TrackedOrg } from '../types'
 
 interface ProfileForm {
   target_locations: string
@@ -20,6 +21,8 @@ interface ProfileForm {
   phone: string
   linkedin_url: string
   portfolio_url: string
+  resume_length_limit: string
+  cover_letter_length_limit: string
 }
 
 const EMPTY: ProfileForm = {
@@ -31,6 +34,8 @@ const EMPTY: ProfileForm = {
   phone: '',
   linkedin_url: '',
   portfolio_url: '',
+  resume_length_limit: '',
+  cover_letter_length_limit: '',
 }
 
 // ── Structured targeting options ──────────────────────────────────────────
@@ -143,6 +148,7 @@ export function ProfileCard() {
   const [skillInput, setSkillInput] = useState('')
   const [confirmedInput, setConfirmedInput] = useState('')
   const [skillBusy, setSkillBusy] = useState(false)
+  const [trackedOrgs, setTrackedOrgs] = useState<TrackedOrg[]>([])
   const [email, setEmail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -167,6 +173,8 @@ export function ProfileCard() {
           phone: profile.phone ?? '',
           linkedin_url: profile.linkedin_url ?? '',
           portfolio_url: profile.portfolio_url ?? '',
+          resume_length_limit: profile.resume_length_limit ?? '',
+          cover_letter_length_limit: profile.cover_letter_length_limit ?? '',
         })
         // Employment types: canonical options → checkboxes; anything else
         // is preserved in the "other" text field.
@@ -216,7 +224,18 @@ export function ProfileCard() {
         setError(err instanceof Error ? err.message : 'Failed to load profile'),
       )
       .finally(() => setLoaded(true))
+    void api
+      .listTrackedOrgs()
+      .then(setTrackedOrgs)
+      .catch(() => {})
   }, [])
+
+  const reloadTrackedOrgs = async () => {
+    await api
+      .listTrackedOrgs()
+      .then(setTrackedOrgs)
+      .catch(() => {})
+  }
 
   const toggle = (set: Set<string>, setter: (s: Set<string>) => void) => (opt: string) => {
     const next = new Set(set)
@@ -258,6 +277,8 @@ export function ProfileCard() {
         salary_expectation:
           salaryPreset === 'Custom…' ? salaryCustom || null : salaryPreset === 'No preference' ? null : salaryPreset,
         work_authorization: workAuth === 'No preference' ? null : workAuth,
+        resume_length_limit: form.resume_length_limit || null,
+        cover_letter_length_limit: form.cover_letter_length_limit || null,
       })
       setEmail(profile.email)
       setNotice('Profile saved')
@@ -379,6 +400,23 @@ export function ProfileCard() {
             </div>
           </Section>
 
+          <Section title="Documents">
+            <div className="grid gap-3 md:grid-cols-3">
+              <TextField
+                label="Resume length"
+                value={form.resume_length_limit}
+                onChange={set('resume_length_limit')}
+                placeholder="e.g. 2 pages (default)"
+              />
+              <TextField
+                label="Cover letter length"
+                value={form.cover_letter_length_limit}
+                onChange={set('cover_letter_length_limit')}
+                placeholder="e.g. 275 words / one page (default)"
+              />
+            </div>
+          </Section>
+
           <Section title="Targeting">
             <div className="grid gap-3 md:grid-cols-3">
               <SelectInput
@@ -479,9 +517,15 @@ export function ProfileCard() {
             />
           </Section>
 
-          <Section title="Companies of interest">
-            <TrackedOrgs embedded onChanged={async () => {}} />
-          </Section>
+          <CollapsibleDrawer
+            title="Companies of interest"
+            count={trackedOrgs.length}
+            summary={
+              trackedOrgs.map((o) => o.name).join(', ') || 'None tracked'
+            }
+          >
+            <TrackedOrgs embedded onChanged={reloadTrackedOrgs} />
+          </CollapsibleDrawer>
 
           <Section title="Skills you don't have">
             <p className="text-xs text-neutral-500">

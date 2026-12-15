@@ -13,6 +13,7 @@ from app.services.jobsources.lever import ADAPTER as LEVER
 from app.services.jobsources.registry import detect_adapter
 from app.services.jobsources.rippling import ADAPTER as RIPPLING
 from app.services.jobsources.smartrecruiters import ADAPTER as SMARTRECRUITERS
+from app.services.jobsources.ultipro import ADAPTER as ULTIPRO
 from app.services.jobsources.workday import ADAPTER as WORKDAY
 
 
@@ -700,6 +701,195 @@ class TestDescribeAdapters:
             client=client,
         )
         assert "SR body" in text and "5 yrs" in text
+
+
+_ULTIPRO_BASE = (
+    "https://recruiting2.ultipro.com/BAY1006BML/JobBoard/0669eed3-5441-4f8e-a7b1-c5df596a4dfe"
+)
+
+_ULTIPRO_OPP_1 = {
+    "Id": "opp-guid-1",
+    "Featured": True,
+    "Title": "Lab Director",
+    "RequisitionNumber": "R-1",
+    "FullTime": True,
+    "JobCategoryName": "R&D",
+    "Locations": [
+        {
+            "LocalizedName": "Remote",
+            "DisplayName": True,
+            "Address": {"Line1": "Remote", "City": None, "State": None,
+                        "Country": {"Name": "United States"}},
+        }
+    ],
+    "PostedDate": "2026-12-01T10:00:00.000Z",
+    "BriefDescription": "<p>Run the lab.</p>",
+    "MatchScore": 1.0,
+    "MatchedLocations": [],
+    "Distance": None,
+    "JobLocationType": 2,
+    "OpportunityType": 0,
+}
+
+_ULTIPRO_OPP_2 = {
+    "Id": "opp-guid-2",
+    "Featured": False,
+    "Title": "Data Scientist",
+    "RequisitionNumber": "R-2",
+    "FullTime": False,
+    "JobCategoryName": "Analytics",
+    "Locations": [
+        {
+            "LocalizedName": None,
+            "DisplayName": False,
+            "DisplayAddress": True,
+            "Address": {"Line1": None, "City": "Dallas",
+                        "State": {"Code": "TX", "Name": "Texas"},
+                        "Country": {"Name": "United States"}},
+        }
+    ],
+    "PostedDate": None,
+    "BriefDescription": None,
+    "MatchScore": 1.0,
+    "MatchedLocations": [],
+    "Distance": None,
+    "JobLocationType": 1,
+    "OpportunityType": 0,
+}
+
+_ULTIPRO_SEARCH_URL = _ULTIPRO_BASE + "/JobBoardView/LoadSearchResults"
+
+
+class _PagingClient:
+    """POST-only client returning successive search pages; records Skip."""
+
+    def __init__(self, pages: list[dict]):
+        self.pages = pages
+        self.skips: list[int] = []
+
+    def post(self, url, json=None, **kwargs):
+        self.skips.append(json["opportunitySearch"]["Skip"])
+        return _FakeResponse(self.pages[len(self.skips) - 1])
+
+
+class TestUltiProAdapter:
+    def test_detect_adapter(self) -> None:
+        assert (
+            detect_adapter(
+                "https://recruiting2.ultipro.com/BAY1006BML/JobBoard/abc-123/"
+            )
+            is ULTIPRO
+        )
+        assert (
+            detect_adapter("https://recruiting.ultipro.com/ACME/JobBoard/")
+            is ULTIPRO
+        )
+        assert detect_adapter("https://recruiting2.ultipro.com/") is None
+        assert detect_adapter("https://example.com/jobboard/x") is None
+
+    def test_fetch_normalizes_postings(self) -> None:
+        client = FakeClient(
+            {
+                ("POST", _ULTIPRO_SEARCH_URL): {
+                    "opportunities": [_ULTIPRO_OPP_1, _ULTIPRO_OPP_2],
+                    "totalCount": 2,
+                    "initialTotalOpportunitiesCount": 2,
+                    "locations": [],
+                }
+            }
+        )
+        postings = ULTIPRO.fetch(_ULTIPRO_BASE + "/", client=client)
+        assert [p.title for p in postings] == ["Lab Director", "Data Scientist"]
+        p1, p2 = postings
+        assert p1.external_id == "opp-guid-1"
+        assert p1.url == (
+            _ULTIPRO_BASE + "/OpportunityDetail?opportunityId=opp-guid-1"
+        )
+        assert p1.location == "Remote"
+        assert p1.description == "Run the lab."
+        assert p1.posted_at is not None and p1.posted_at.year == 2026
+        assert p2.location == "Dallas, Texas, United States"
+        assert p2.description is None
+        assert p2.posted_at is None
+        # careers_url with a board id needs no preliminary GET.
+        assert client.calls == [("POST", _ULTIPRO_SEARCH_URL)]
+
+    def test_fetch_paginates_until_total_count(self, monkeypatch) -> None:
+        monkeypatch.setattr("app.services.jobsources.ultipro._PAGE_SIZE", 1)
+        client = _PagingClient(
+            [
+                {
+                    "opportunities": [_ULTIPRO_OPP_1],
+                    "totalCount": 2,
+                    "initialTotalOpportunitiesCount": 2,
+                    "locations": [],
+                },
+                {
+                    "opportunities": [_ULTIPRO_OPP_2],
+                    "totalCount": 2,
+                    "initialTotalOpportunitiesCount": 2,
+                    "locations": [],
+                },
+            ]
+        )
+        postings = ULTIPRO.fetch(_ULTIPRO_BASE + "/", client=client)
+        assert [p.external_id for p in postings] == ["opp-guid-1", "opp-guid-2"]
+        assert client.skips == [0, 1]
+
+    def test_fetch_rejects_non_board_url(self) -> None:
+        client = FakeClient(
+            {
+                ("GET", "https://recruiting2.ultipro.com/"): {},
+                ("GET", "https://recruiting2.ultipro.com/Search"): {},
+                ("GET", "https://recruiting2.ultipro.com/Opportunities"): {},
+            }
+        )
+        with pytest.raises(ValueError, match="job board id"):
+            ULTIPRO.fetch("https://recruiting2.ultipro.com/", client=client)
+
+    def test_describe_reads_embedded_detail_json(self) -> None:
+        import json as _json
+
+        detail = {
+            "Id": "opp-guid-1",
+            "Title": "Lab Director",
+            "Description": "<p>Do <b>science</b>.</p><ul><li>PhD</li></ul>",
+            "CompensationAnnualMinimum": 90000,
+            "CompensationAnnualMaximum": 120000,
+            "CompensationCurrencyCode": "USD",
+        }
+        page = (
+            "<html><body><script>var x = new US.Opportunity."
+            "CandidateOpportunityDetail("
+            + _json.dumps(detail)
+            + ");</script></body></html>"
+        )
+        url = _ULTIPRO_BASE + "/OpportunityDetail?opportunityId=opp-guid-1"
+        client = HtmlClient({url: page})
+        from app.services.jobsources.base import JobPosting
+
+        text = ULTIPRO.describe(
+            _ULTIPRO_BASE,
+            JobPosting(external_id="opp-guid-1", title="T", url=url),
+            client=client,
+        )
+        assert "Do science." in text
+        assert "PhD" in text
+        assert "Compensation: $90,000–$120,000 USD/year" in text
+
+    def test_describe_returns_none_without_marker(self) -> None:
+        url = _ULTIPRO_BASE + "/OpportunityDetail?opportunityId=x"
+        client = HtmlClient({url: "<html><body>no model</body></html>"})
+        from app.services.jobsources.base import JobPosting
+
+        assert (
+            ULTIPRO.describe(
+                _ULTIPRO_BASE,
+                JobPosting(external_id="x", title="T", url=url),
+                client=client,
+            )
+            is None
+        )
 
 
 class TestHtmlToText:

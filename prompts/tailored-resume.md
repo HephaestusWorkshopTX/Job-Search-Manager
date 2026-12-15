@@ -41,3 +41,5 @@ Rules:
 - Do not add sections, bullet points, or skills that no approved change
   calls for. Do not trim content that no approved change calls for.
 - Use the numbers already in my resume; do not fabricate metrics.
+- Length: the finished resume must fit {length_limit} — tighten wording
+  and merge weak bullets before cutting content.

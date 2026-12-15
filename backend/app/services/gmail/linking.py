@@ -87,6 +87,13 @@ _INTERVIEW_RE = re.compile(
 
 # "interest in the X position", "applying for X at Y", "application for X at Y"
 _ROLE_PATTERNS = (
+    # "**Position:** Staff Engineer" — ATS label lines (Rippling etc.)
+    # where the role sits under an explicit field label, often wrapped
+    # in markdown bold markers.
+    re.compile(
+        r"\*{0,2}\s*(?:position|role|job title)\s*\*{0,2}\s*:\s*\*{0,2}\s*(.+)",
+        re.IGNORECASE,
+    ),
     re.compile(r"interest in (?:the )?(.+?)\s+position\b", re.IGNORECASE),
     # "applying to the Innovations Engineer." — ATS confirmations often
     # phrase it this way instead of "applying for". Requires "the": subjects

@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { api, type ApplicationInput } from '../api'
-import type { Application, ApplicationKind, ApplicationStage, JobListing } from '../types'
-import { SourceBadge, ExternalLinkIcon } from '../components/badges'
+import type { Application, ApplicationKind, ApplicationStage } from '../types'
+import { SourceBadge, ExternalLinkIcon, TrashIcon } from '../components/badges'
 import { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER } from '../components/badge-constants'
 import { LocationMeta, ReportScoreStat, ScoreStat } from '../components/jobcard'
 import { CARD_CLASS, timeAgo } from '../components/jobcard-utils'
 import { MatchReport } from '../components/MatchReport'
-import { ListingDetail } from '../components/ListingDetail'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 
 // Board columns group stages: screening is the first interview step, so
@@ -31,6 +30,16 @@ const STAFFING_COLUMNS: StageColumn[] = [
   { label: 'Active', stages: ['active'] },
   { label: 'Interviews', stages: ['screen', 'interview'] },
 ]
+
+/** Sort key: a finished match report's fit_score supersedes the
+ *  preliminary blended estimate; unscored cards sink to the bottom. */
+function effectiveScore(app: Application): number {
+  const report = app.match_analysis
+  if (report?.status === 'done' && report.fit_score != null) {
+    return report.fit_score
+  }
+  return app.match_score ?? -1
+}
 
 interface PipelineViewProps {
   applications: Application[]
@@ -73,7 +82,6 @@ export function PipelineView({
   const [actionError, setActionError] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [matchApp, setMatchApp] = useState<Application | null>(null)
-  const [detailListing, setDetailListing] = useState<JobListing | null>(null)
   const resumeFp = useResumeFingerprint()
 
   const openMatch = async (app: Application) => {
@@ -89,21 +97,6 @@ export function PipelineView({
       }
     }
     setMatchApp(app)
-  }
-
-  const openDetails = async (app: Application) => {
-    setActionError(null)
-    try {
-      setDetailListing(await api.applicationListing(app.id))
-    } catch (err) {
-      setActionError(
-        err instanceof Error && err.message.includes('404')
-          ? 'No linked listing — this application came from email or was added manually.'
-          : err instanceof Error
-            ? err.message
-            : 'Failed to load listing',
-      )
-    }
   }
 
   const run = async (id: number, action: () => Promise<void>) => {
@@ -210,25 +203,18 @@ export function PipelineView({
           onChanged={() => void onChanged?.()}
         />
       )}
-
-      {detailListing && (
-        <ListingDetail
-          listing={detailListing}
-          onClose={() => setDetailListing(null)}
-          onChanged={() => void onChanged?.()}
-        />
-      )}
     </div>
   )
 
   function renderColumn(column: StageColumn) {
-          // Best resume match first; unscored cards sink to the bottom,
-          // ties break on most recently updated.
+          // Best match first — match report score when one exists,
+          // else the preliminary estimate; ties break on most recently
+          // updated.
           const items = visible
             .filter((a) => column.stages.includes(a.stage))
             .sort(
               (a, b) =>
-                (b.match_score ?? -1) - (a.match_score ?? -1) ||
+                effectiveScore(b) - effectiveScore(a) ||
                 b.updated_at.localeCompare(a.updated_at),
             )
           return (
@@ -240,7 +226,7 @@ export function PipelineView({
               <ul className="flex flex-col gap-2">
                 {items.map((app) => {
                   // Unified card chrome with Discover: company/agency leads,
-                  // role is the link line, location+work-mode in the meta row.
+                  // role is the link line, location+work-mode on its own line.
                   const isStaffing = app.kind === 'staffing'
                   const roleLabel = isStaffing && app.role === 'Staffing' ? 'Agency engagement' : app.role
                   const matchStatus = app.match_analysis?.status
@@ -259,17 +245,29 @@ export function PipelineView({
                       <SourceBadge source={app.source} subtle />
                       <span className="ml-auto text-xs text-neutral-500">added {timeAgo(app.created_at)}</span>
                     </div>
-                    {app.url ? (
-                      <a
-                        href={app.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-1 block text-sm font-medium text-sky-300 hover:text-sky-200"
-                      >
-                        {roleLabel} <ExternalLinkIcon className="ml-0.5 inline h-[1em] w-[1em] align-[-0.15em]" />
-                      </a>
-                    ) : (
+                    {isStaffing ? (
                       <p className="mt-1 text-sm font-medium text-neutral-200">{roleLabel}</p>
+                    ) : (
+                      <p className="mt-1 flex items-center gap-1.5 text-sm">
+                        <a
+                          href={`#application/${app.id}`}
+                          title="View listing details"
+                          className="font-medium text-sky-300 hover:text-sky-200"
+                        >
+                          {roleLabel}
+                        </a>
+                        {app.url && (
+                          <a
+                            href={app.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Apply on the employer's site"
+                            className="text-sky-400 hover:text-sky-300"
+                          >
+                            <ExternalLinkIcon className="h-[1em] w-[1em]" />
+                          </a>
+                        )}
+                      </p>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5">
                       {app.match_score != null && <ScoreStat score={app.match_score} />}
@@ -277,7 +275,14 @@ export function PipelineView({
                         app.match_analysis?.fit_score != null && (
                           <ReportScoreStat score={app.match_analysis.fit_score} />
                         )}
-                      <LocationMeta location={app.location} />
+                      <button
+                        onClick={() => void openMatch(app)}
+                        disabled={pendingId === app.id}
+                        title={matchStatus === 'done' ? 'View match report' : 'Run match report'}
+                        className="rounded-md px-2 py-0.5 text-xs text-sky-400 hover:bg-sky-950 disabled:opacity-50"
+                      >
+                        {matchStatus === 'done' ? 'Report' : 'Match'}
+                      </button>
                       {matchStatus === 'done' && (
                         <span
                           className={
@@ -296,6 +301,9 @@ export function PipelineView({
                         <span className="text-xs text-amber-400">report running…</span>
                       )}
                     </div>
+                    <div className="mt-1.5">
+                      <LocationMeta location={app.location} />
+                    </div>
                     <div className="mt-3 flex items-center gap-2">
                       <select
                         value={app.stage}
@@ -308,25 +316,13 @@ export function PipelineView({
                         ))}
                       </select>
                       <button
-                        onClick={() => void openMatch(app)}
-                        title={matchStatus === 'done' ? 'View match report' : 'Run match report'}
-                        className="rounded-md px-2 py-1 text-xs text-sky-400 hover:bg-sky-950 disabled:opacity-50"
-                      >
-                        {matchStatus === 'done' ? 'Report' : 'Match'}
-                      </button>
-                      <button
-                        onClick={() => void openDetails(app)}
-                        title="View listing detail, match breakdown, and tailored resume"
-                        className="rounded-md px-2 py-1 text-xs text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
-                      >
-                        Details
-                      </button>
-                      <button
                         disabled={pendingId === app.id}
                         onClick={() => void run(app.id, () => onDelete(app.id))}
-                        className="rounded-md px-2 py-1 text-xs text-red-400 hover:bg-red-950 disabled:opacity-50"
+                        aria-label={`Delete ${app.company} — ${app.role}`}
+                        title={pendingId === app.id ? 'Deleting…' : 'Delete'}
+                        className="rounded-md px-2 py-1 text-red-400 hover:bg-red-950 disabled:opacity-50"
                       >
-                        Delete
+                        <TrashIcon />
                       </button>
                     </div>
                   </li>

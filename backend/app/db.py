@@ -76,6 +76,7 @@ def _migrate_sqlite(engine) -> None:
             "match_breakdown": "TEXT",
             "match_analysis": "TEXT",
             "tailored_resume": "TEXT",
+            "cover_letter": "TEXT",
         },
         "userprofile": {
             "excluded_keywords": "TEXT",
@@ -90,6 +91,8 @@ def _migrate_sqlite(engine) -> None:
             "resume_text": "TEXT",
             "resume_uploaded_at": "DATETIME",
             "llm_providers": "TEXT",
+            "resume_length_limit": "TEXT",
+            "cover_letter_length_limit": "TEXT",
             "missing_skills": "TEXT",
             "confirmed_skills": "TEXT",
         },
@@ -103,6 +106,12 @@ def _migrate_sqlite(engine) -> None:
             for name, ddl in columns.items():
                 if name not in existing:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+        # Seed the thread↔application join table from the legacy single
+        # primary link so existing threads keep their association.
+        conn.exec_driver_sql(
+            "INSERT OR IGNORE INTO threadapplication (thread_id, application_id) "
+            "SELECT id, application_id FROM thread WHERE application_id IS NOT NULL"
+        )
         # Staffing engagements that were auto-seeded at APPLIED move to the
         # staffing-specific ACTIVE stage (idempotent).
         conn.exec_driver_sql(

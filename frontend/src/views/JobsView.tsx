@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { JobListing, ListingStatus } from '../types'
-import { SourceBadge } from '../components/badges'
-import { ListingDetail } from '../components/ListingDetail'
+import { ExternalLinkIcon, SourceBadge, TrashIcon } from '../components/badges'
 import { LocationMeta, SalaryStat, ScoreStat } from '../components/jobcard'
 import { CARD_CLASS, LEVEL_LABELS, timeAgo } from '../components/jobcard-utils'
 
@@ -14,7 +13,7 @@ const STATUS_FILTERS: { id: ListingStatus | 'all'; label: string }[] = [
   { id: 'all', label: 'All' },
 ]
 
-export function JobsView() {
+export function JobsView({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const [listings, setListings] = useState<JobListing[]>([])
   const [status, setStatus] = useState<ListingStatus | 'all'>('new')
   const [loading, setLoading] = useState(true)
@@ -22,7 +21,6 @@ export function JobsView() {
   const [scoring, setScoring] = useState(false)
   const [enriching, setEnriching] = useState<{ done: number; total: number } | null>(null)
   const [pendingId, setPendingId] = useState<number | null>(null)
-  const [detail, setDetail] = useState<JobListing | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -47,6 +45,15 @@ export function JobsView() {
       cancelled = true
     }
   }, [status])
+
+  // Bumped by App when a listing-detail modal reports a change (save,
+  // dismiss, analysis) so the cards reflect it without a manual reload.
+  const prevRefresh = useRef(refreshSignal)
+  useEffect(() => {
+    if (refreshSignal === prevRefresh.current) return
+    prevRefresh.current = refreshSignal
+    void load()
+  }, [refreshSignal, load])
 
   const poll = async () => {
     setPolling(true)
@@ -79,8 +86,8 @@ export function JobsView() {
           : ''
       setNotice(
         result.stale === 0
-          ? `All match scores current — nothing to update${linked}`
-          : `Updated ${result.scored} of ${result.total} match scores (${result.method ?? 'semantic'})${linked}`,
+          ? `All preliminary matches current — nothing to update${linked}`
+          : `Updated ${result.scored} of ${result.total} preliminary matches (${result.method ?? 'semantic'})${linked}`,
       )
       await load()
     } catch (err) {
@@ -157,7 +164,7 @@ export function JobsView() {
           <button
             onClick={() => void rescore()}
             disabled={scoring}
-            title="Recompute match scores that are stale or missing — includes tracked jobs; no LLM involved"
+            title="Recompute preliminary matches that are stale or missing — includes tracked jobs; no LLM involved"
             className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
           >
             {scoring ? 'Scoring…' : 'Update scores'}
@@ -165,7 +172,7 @@ export function JobsView() {
           <button
             onClick={() => void rescore(true)}
             disabled={scoring}
-            title="Force-recompute every match score from scratch — reuses cached embeddings; includes tracked jobs"
+            title="Force-recompute every preliminary match from scratch — reuses cached embeddings; includes tracked jobs"
             className="rounded-lg border border-neutral-700 px-3 py-1.5 text-sm text-neutral-400 hover:bg-neutral-800 disabled:opacity-50"
           >
             Recompute all
@@ -204,11 +211,11 @@ export function JobsView() {
       </div>
 
       <p className="text-xs text-neutral-500">
-        <span className="font-medium text-neutral-400">Match score</span> is the
+        <span className="font-medium text-neutral-400">Preliminary match</span> is the
         fast blended estimate on each card — updated by the buttons above.
         A <span className="font-medium text-neutral-400">match report</span> is a
         deeper LLM analysis of requirements vs your resume, run per job from
-        Details or the pipeline.
+        the title or the pipeline.
       </p>
 
       {notice && <p className="text-sm text-emerald-400">{notice}</p>}
@@ -240,18 +247,9 @@ export function JobsView() {
             onDismiss={() => void act(listing.id, 'dismiss')}
             onRestore={() => void act(listing.id, 'restore')}
             onUnsave={() => void act(listing.id, 'unsave')}
-            onDetails={() => setDetail(listing)}
           />
         ))}
       </ul>
-
-      {detail && (
-        <ListingDetail
-          listing={detail}
-          onClose={() => setDetail(null)}
-          onChanged={() => void load()}
-        />
-      )}
     </div>
   )
 }
@@ -263,7 +261,6 @@ function ListingRow({
   onDismiss,
   onRestore,
   onUnsave,
-  onDetails,
 }: {
   listing: JobListing
   pending: boolean
@@ -271,7 +268,6 @@ function ListingRow({
   onDismiss: () => void
   onRestore: () => void
   onUnsave: () => void
-  onDetails: () => void
 }) {
   return (
     <li className={CARD_CLASS}>
@@ -286,9 +282,8 @@ function ListingRow({
         <span className="ml-auto text-xs text-neutral-500">seen {timeAgo(listing.last_seen_at)}</span>
       </div>
       <a
-        href={listing.url}
-        target="_blank"
-        rel="noreferrer"
+        href={`#listing/${listing.id}`}
+        title="View listing details"
         className="mt-1 block text-sm font-medium text-sky-300 hover:text-sky-200"
       >
         {listing.title}
@@ -296,10 +291,12 @@ function ListingRow({
       <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5">
         {listing.match_score != null && <ScoreStat score={listing.match_score} />}
         <SalaryStat listing={listing} />
-        <LocationMeta location={listing.location} />
         {listing.status !== 'new' && (
           <span className="text-xs text-neutral-500">— {listing.status}</span>
         )}
+      </div>
+      <div className="mt-1.5">
+        <LocationMeta location={listing.location} />
       </div>
 
       {listing.description && (
@@ -314,27 +311,32 @@ function ListingRow({
       )}
 
       <div className="mt-3 flex items-center gap-2">
-        <button
-          onClick={onDetails}
-          className="rounded-lg border border-neutral-700 px-3 py-1 text-xs text-neutral-300 hover:bg-neutral-800"
+        <a
+          href={listing.url}
+          target="_blank"
+          rel="noreferrer"
+          title="Apply on the employer's site"
+          className="inline-flex items-center gap-1 rounded-lg border border-emerald-800 px-3 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-950"
         >
-          Details
-        </button>
+          Apply <ExternalLinkIcon className="h-[1em] w-[1em]" />
+        </a>
         <button
           onClick={listing.status === 'saved' ? onUnsave : onSave}
-          disabled={pending}
+          disabled={pending || (listing.status !== 'saved' && listing.already_in_pipeline)}
           title={
             listing.status === 'saved'
               ? 'In pipeline — click to remove'
-              : 'Save to pipeline'
+              : listing.already_in_pipeline
+                ? 'Already in pipeline via another listing'
+                : 'Save to pipeline'
           }
           className={`rounded-lg px-3 py-1 text-xs font-medium disabled:opacity-50 ${
-            listing.status === 'saved'
+            listing.status === 'saved' || listing.already_in_pipeline
               ? 'border border-emerald-800 text-emerald-400 hover:bg-emerald-950'
               : 'bg-emerald-700 hover:bg-emerald-600'
           }`}
         >
-          {listing.status === 'saved'
+          {listing.status === 'saved' || listing.already_in_pipeline
             ? pending
               ? 'Removing…'
               : 'In pipeline ✓'
@@ -344,9 +346,11 @@ function ListingRow({
           <button
             onClick={onDismiss}
             disabled={pending}
-            className="rounded-lg px-3 py-1 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-red-400 disabled:opacity-50"
+            aria-label="Dismiss listing"
+            title={pending ? 'Dismissing…' : 'Dismiss'}
+            className="rounded-lg px-2 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-red-400 disabled:opacity-50"
           >
-            Dismiss
+            <TrashIcon />
           </button>
         )}
         {(listing.status === 'filtered' || listing.status === 'dismissed') && (

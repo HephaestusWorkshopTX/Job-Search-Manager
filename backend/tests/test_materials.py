@@ -8,10 +8,10 @@ def test_create_list_get_update_delete(client: TestClient) -> None:
         "/api/materials",
         json={
             "kind": "cover_letter",
-            "filename": "ExampleCo cover letter.txt",
+            "filename": "Apex Talent cover letter.txt",
             "text": "Dear Hiring Team, ...",
             "role": "Scientific Advisor",
-            "company": "ExampleCo",
+            "company": "Apex Talent",
         },
     )
     assert created.status_code == 201
@@ -23,7 +23,7 @@ def test_create_list_get_update_delete(client: TestClient) -> None:
     assert [m["id"] for m in listed.json()] == [material["id"]]
 
     # q filter matches role/company/filename
-    assert client.get("/api/materials", params={"q": "exampleco"}).json()
+    assert client.get("/api/materials", params={"q": "apex"}).json()
     assert client.get("/api/materials", params={"q": "nomatch"}).json() == []
 
     updated = client.put(
@@ -47,10 +47,70 @@ def test_upload_extracts_text(client: TestClient) -> None:
         data={"kind": "resume"},
     )
     assert resp.status_code == 201
-    rows = resp.json()
+    result = resp.json()
+    rows = result["materials"]
+    assert result["errors"] == []
     assert len(rows) == 2
     assert all(r["text"] for r in rows)
     assert rows[0]["filename"] == "resume-v1.txt"
+
+
+def test_upload_auto_detects_kind(client: TestClient) -> None:
+    resp = client.post(
+        "/api/materials/upload",
+        files=[
+            ("files", ("cover-letter-acme.txt", b"Jane Doe\nBody", "text/plain")),
+            ("files", ("cv-2026.txt", b"Jane Doe\nExperience\nSkills", "text/plain")),
+            ("files", ("notes.txt", b"Dear Dr. Smith,\nFollowing up", "text/plain")),
+            ("files", ("misc.txt", b"Jane Doe\nSoftware Engineer\nPython", "text/plain")),
+        ],
+        data={"kind": "auto"},
+    )
+    assert resp.status_code == 201
+    kinds = {m["filename"]: m["kind"] for m in resp.json()["materials"]}
+    assert kinds == {
+        "cover-letter-acme.txt": "cover_letter",
+        "cv-2026.txt": "resume",
+        "notes.txt": "cover_letter",
+        "misc.txt": "resume",
+    }
+
+
+def test_upload_rejects_unknown_kind(client: TestClient) -> None:
+    resp = client.post(
+        "/api/materials/upload",
+        files=[("files", ("a.txt", b"text", "text/plain"))],
+        data={"kind": "bogus"},
+    )
+    assert resp.status_code == 422
+
+
+def test_upload_partial_failure_keeps_good_files(client: TestClient) -> None:
+    resp = client.post(
+        "/api/materials/upload",
+        files=[
+            ("files", ("good.txt", b"Valid resume text", "text/plain")),
+            ("files", ("bad.docx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 100, "application/octet-stream")),
+        ],
+        data={"kind": "resume"},
+    )
+    assert resp.status_code == 201
+    result = resp.json()
+    assert [m["filename"] for m in result["materials"]] == ["good.txt"]
+    assert len(result["errors"]) == 1
+    assert result["errors"][0].startswith("bad.docx:")
+    assert "legacy .doc" in result["errors"][0]
+
+
+def test_upload_all_fail_still_422(client: TestClient) -> None:
+    resp = client.post(
+        "/api/materials/upload",
+        files=[
+            # PNG magic — binary content no text extractor can read.
+            ("files", ("a.docx", b"\x89PNG\r\n\x1a\n" + b"\x00" * 50, "application/octet-stream")),
+        ],
+    )
+    assert resp.status_code == 422
 
 
 def test_upload_rejects_unsupported_type(client: TestClient) -> None:

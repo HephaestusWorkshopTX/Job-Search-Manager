@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Application, JunkReason, MailKind, Message, RiskFlag, Thread } from '../types'
-import { SourceBadge, ExternalLinkIcon } from '../components/badges'
+import { SourceBadge, ExternalLinkIcon, TrashIcon } from '../components/badges'
 import { GmailBar, type GmailStatus } from '../components/GmailBar'
 
 function timeAgo(iso: string): string {
@@ -257,12 +257,6 @@ const ChevronIcon = ({ open }: { open: boolean }) => (
   </svg>
 )
 
-const TrashIcon = () => (
-  <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5" />
-  </svg>
-)
-
 const CheckIcon = () => (
   <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <path d="M3 8.5l3.5 3.5L13 4.5" />
@@ -389,8 +383,18 @@ function ThreadRow({
             ))}
           </select>
         ) : (
-          <span className="rounded-full bg-emerald-950 px-2 py-0.5 text-xs text-emerald-300">
-            {linkedApp ? `${linkedApp.company} — ${linkedApp.role}` : `app #${thread.application_id}`}
+          <span className="flex items-center gap-1">
+            <span className="rounded-full bg-emerald-950 px-2 py-0.5 text-xs text-emerald-300">
+              {linkedApp ? `${linkedApp.company} — ${linkedApp.role}` : `app #${thread.application_id}`}
+            </span>
+            {(thread.application_ids?.length ?? 0) > 1 && (
+              <span
+                className="rounded-full bg-sky-950 px-2 py-0.5 text-xs text-sky-300"
+                title="This email thread also covers other applications"
+              >
+                +{(thread.application_ids?.length ?? 1) - 1} more
+              </span>
+            )}
           </span>
         )}
         <span className="ml-auto flex items-center gap-1">

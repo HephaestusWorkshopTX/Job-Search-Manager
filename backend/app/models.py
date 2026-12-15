@@ -122,6 +122,11 @@ class JobListing(SQLModel, table=True):
     tailored_resume: Optional[dict] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Cover letter generation state — same payload convention as
+    # tailored_resume (status/stage/markdown/resume_fingerprint).
+    cover_letter: Optional[dict] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     salary_min: Optional[float] = None
     salary_max: Optional[float] = None
     salary_text: Optional[str] = None
@@ -187,6 +192,19 @@ class Message(SQLModel, table=True):
     sent_at: datetime = Field(default_factory=utcnow)
 
     thread: Thread = Relationship(back_populates="messages")
+
+
+class ThreadApplication(SQLModel, table=True):
+    """Join table: a mail thread can cover several applications.
+
+    ATS systems merge confirmations for different reqs under one
+    subject/sender pair, so one provider thread routinely maps to more
+    than one Application. ``Thread.application_id`` stays the primary
+    (display/stage-signal) link; this table records every link.
+    """
+
+    thread_id: int = Field(foreign_key="thread.id", primary_key=True)
+    application_id: int = Field(foreign_key="application.id", primary_key=True)
 
 
 class SyncState(SQLModel, table=True):
@@ -266,6 +284,10 @@ class UserProfile(SQLModel, table=True):
     confirmed_skills: Optional[list] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Generation length targets injected into the writer prompts —
+    # free-text directives like "2 pages" / "one page".
+    resume_length_limit: Optional[str] = None
+    cover_letter_length_limit: Optional[str] = None
     updated_at: datetime = Field(default_factory=utcnow)
 
     @property
@@ -315,6 +337,10 @@ class ThreadRead(SQLModel):
     review_verdict: Optional[str] = None
     mail_kind: str = "update"
     risk_flags: Optional[list[str]] = None
+    # Every application this thread is linked to (primary first). Populated
+    # by the threads endpoints from ThreadApplication; defaults empty for
+    # ORM-validated responses that don't set it.
+    application_ids: list[int] = []
     provider_thread_id: Optional[str] = None
 
 
@@ -397,12 +423,17 @@ class JobListingRead(SQLModel):
     match_breakdown: Optional[dict]
     match_analysis: Optional[dict]
     tailored_resume: Optional[dict]
+    cover_letter: Optional[dict]
     salary_min: Optional[float]
     salary_max: Optional[float]
     salary_text: Optional[str]
     seniority: Optional[str]
     status: ListingStatus
     tracked_org_id: Optional[int]
+    # True when a DIFFERENT listing for the same job (same URL or same
+    # company+title) is already in the pipeline — saving would duplicate
+    # the application. Populated by the listings endpoints.
+    already_in_pipeline: bool = False
     first_seen_at: datetime
     last_seen_at: datetime
 
@@ -427,6 +458,8 @@ class ProfileRead(SQLModel):
     resume_fingerprint: Optional[str]
     missing_skills: Optional[list[str]] = None
     confirmed_skills: Optional[list[str]] = None
+    resume_length_limit: Optional[str] = None
+    cover_letter_length_limit: Optional[str] = None
     updated_at: datetime
 
 
@@ -446,6 +479,8 @@ class ProfileUpdate(SQLModel):
     work_authorization: Optional[str] = None
     missing_skills: Optional[list[str]] = None
     confirmed_skills: Optional[list[str]] = None
+    resume_length_limit: Optional[str] = None
+    cover_letter_length_limit: Optional[str] = None
     resume_text: Optional[str] = None
 
 
@@ -560,6 +595,13 @@ class MaterialUpdate(SQLModel):
     listing_id: Optional[int] = None
 
 
+class MaterialUploadResult(SQLModel):
+    """Bulk-import outcome — per-file failures don't sink the batch."""
+
+    materials: list["MaterialRead"]
+    errors: list[str] = []
+
+
 class MaterialRead(SQLModel):
     id: int
     kind: MaterialKind
@@ -579,3 +621,14 @@ class ResumeMarkdownIn(SQLModel):
     """Hand-edited tailored-resume body — persisted back onto the listing."""
 
     markdown: str
+
+
+class ListingUpdate(SQLModel):
+    """Hand edits to a listing's identifying fields — scraped values are
+    occasionally wrong or truncated (e.g. LinkedIn URLs missing the
+    full path), so the user can correct them after the fact."""
+
+    title: Optional[str] = None
+    company: Optional[str] = None
+    url: Optional[str] = None
+    location: Optional[str] = None

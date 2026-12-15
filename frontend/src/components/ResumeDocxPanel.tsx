@@ -47,6 +47,11 @@ export function ResumeDocxPanel({
         ignoreWidth: false,
         ignoreHeight: false,
         breakPages: true,
+        // docx-preview defaults this to true, which forces every
+        // sectPr chunk onto its own page — section breaks should only
+        // split on real page breaks / page-size changes so continuous
+        // column sections flow inline.
+        ignoreLastRenderedPageBreak: false,
         renderHeaders: false,
         renderFooters: false,
       })

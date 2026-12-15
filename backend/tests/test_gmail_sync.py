@@ -14,6 +14,7 @@ from app.models import (
     Message,
     SyncState,
     Thread,
+    ThreadApplication,
     TrackedOrg,
 )
 from app.services.gmail.sync import run_sync
@@ -690,9 +691,82 @@ def test_sync_threaded_confirmations_create_separate_applications(
     assert any("Academic Support Specialist" in r for r in roles)
     assert any("Academic Project Manager" in r for r in roles)
     assert all(a.company == "State University" for a in apps)
-    # The thread links to the first (oldest) confirmation's app.
+    # The thread links to the first (oldest) confirmation's app as primary,
+    # and the join table records BOTH applications — Gmail merged the
+    # confirmations into one thread but each app must see the mail.
     stored = session.exec(select(Thread)).one()
     assert stored.application_id is not None
     linked = session.get(Application, stored.application_id)
     assert "Academic Support Specialist" in linked.role
+    join_ids = {
+        r.application_id
+        for r in session.exec(
+            select(ThreadApplication).where(
+                ThreadApplication.thread_id == stored.id
+            )
+        ).all()
+    }
+    assert join_ids == {a.id for a in apps}
     assert stats.messages_new == 2
+
+
+def test_sync_rippling_position_label_links_each_application(
+    session: Session,
+) -> None:
+    """Rippling confirmations carry the role under a "**Position:**"
+    label. With several same-company applications, role extraction must
+    still resolve each message to its own app — previously the label
+    format yielded no role and the links were dropped."""
+    org = TrackedOrg(name="Meridian Associates", domain="meridian.example")
+    app_a = Application(
+        company="Meridian Associates",
+        role="Scientific and Technical Advisor: Biomedical Engineering",
+    )
+    app_b = Application(
+        company="Meridian Associates",
+        role="Senior Scientist / Engineer: Advanced Physical, "
+        "Computational & Imaging Systems",
+    )
+    session.add(org)
+    session.add(app_a)
+    session.add(app_b)
+    session.commit()
+
+    thread = _thread(
+        "tr2",
+        _gmail_message(
+            "mr1", "tr2",
+            "Meridian Associates <no-reply@ats.rippling.com>",
+            "Thank you for applying to Meridian Associates LLC",
+            "Dear Alex, Thank you for applying to Meridian "
+            "Associates LLC! We have received your application.\r\n\r\n"
+            "**Position:** Scientific and Technical Advisor: "
+            "Biomedical Engineering\r\n\r\nThank you,",
+            internal_date_ms=1730000000000,
+        ),
+        _gmail_message(
+            "mr2", "tr2",
+            "Meridian Associates <no-reply@ats.rippling.com>",
+            "Thank you for applying to Meridian Associates LLC",
+            "Dear Alex, Thank you for applying to Meridian "
+            "Associates LLC! We have received your application.\r\n\r\n"
+            "**Position:** Senior Scientist / Engineer: Advanced "
+            "Physical, Computational & Imaging Systems\r\n\r\nThank you,",
+            internal_date_ms=1730000100000,
+        ),
+    )
+    client = FakeGmailClient(["mr1", "mr2"], {"tr2": thread})
+    run_sync(session, client=client)
+
+    stored = session.exec(select(Thread)).one()
+    join_ids = {
+        r.application_id
+        for r in session.exec(
+            select(ThreadApplication).where(
+                ThreadApplication.thread_id == stored.id
+            )
+        ).all()
+    }
+    assert join_ids == {app_a.id, app_b.id}
+    # No duplicate applications were created for the confirmations.
+    assert len(session.exec(select(Application)).all()) == 2

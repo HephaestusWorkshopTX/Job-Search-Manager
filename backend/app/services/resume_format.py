@@ -24,6 +24,10 @@ from app.services import resume_docx
 
 _MANUAL_BULLET_RE = re.compile(r"^\s*[-*•]\s+")
 
+# A run-format signature shared by this many body paragraphs is an
+# intentional sub-style (e.g. teal accent job headers), not drift.
+_VARIANT_MIN = 3
+
 
 def _role_at(index: int, first_heading: int, para) -> str:
     if index < first_heading:
@@ -172,9 +176,14 @@ def analyze_docx(path: Path) -> list[dict]:
     counts = Counter(s for s in sigs.values())
     if len(counts) > 1:
         dominant_sig = _dominant(counts)
+        # A signature shared by several paragraphs is a deliberate
+        # sub-style (accent colors, section-specific emphasis), not
+        # drift — normalizing it away destroys intentional design.
+        # Only singleton/doubleton deviations are true outliers.
+        variants = {s for s, c in counts.items() if c >= _VARIANT_MIN}
         outliers = [
             i for i, s in sigs.items()
-            if s != dominant_sig and s is not None
+            if s != dominant_sig and s is not None and s not in variants
         ]
         if not outliers:
             return findings

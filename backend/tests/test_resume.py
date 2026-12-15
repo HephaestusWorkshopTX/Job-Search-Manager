@@ -37,6 +37,36 @@ class TestExtractResumeText:
         with pytest.raises(ValueError, match="extract any text"):
             extract_resume_text("empty.txt", b"   \n  ")
 
+    def test_docx_named_html_is_parsed(self) -> None:
+        html = b"<html><body><p>Jane Doe</p><p>Engineer</p><script>x()</script></body></html>"
+        text = extract_resume_text("resume.docx", html)
+        assert "Jane Doe" in text and "Engineer" in text
+        assert "x()" not in text
+
+    def test_docx_named_plain_text_passthrough(self) -> None:
+        text = extract_resume_text("resume.docx", b"Plain text resume\nLine two")
+        assert text == "Plain text resume\nLine two"
+
+    def test_docx_named_ole2_rejected_with_hint(self) -> None:
+        data = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+        with pytest.raises(ValueError, match="legacy .doc"):
+            extract_resume_text("resume.docx", data)
+
+    def test_docx_named_rtf_rejected_with_hint(self) -> None:
+        with pytest.raises(ValueError, match="RTF"):
+            extract_resume_text("resume.docx", b"{\\rtf1\n\\b hello\\b0}")
+
+    def test_docx_named_xlsx_identified(self) -> None:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("xl/workbook.xml", "<workbook/>")
+        with pytest.raises(ValueError, match="Excel"):
+            extract_resume_text("resume.docx", buf.getvalue())
+
+    def test_docx_named_binary_rejected(self) -> None:
+        with pytest.raises(ValueError, match="not a valid Office"):
+            extract_resume_text("resume.docx", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+
 
 class TestResumeEndpoints:
     def test_upload_works_without_gmail(

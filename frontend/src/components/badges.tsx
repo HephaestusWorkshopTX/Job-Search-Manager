@@ -53,4 +53,23 @@ export function ExternalLinkIcon({ className = '' }: { className?: string }) {
   )
 }
 
+/** Thin lineart trash can — delete/remove/dismiss actions. */
+export function TrashIcon({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M2.5 4h11M6.5 4V2.5h3V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5" />
+    </svg>
+  )
+}
+
+export { STAGE_LABELS, STAGE_ORDER, STAFFING_STAGE_ORDER } from './badge-constants'
 export type { MailSource }

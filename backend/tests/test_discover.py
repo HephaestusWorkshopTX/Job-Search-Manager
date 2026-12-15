@@ -49,6 +49,14 @@ class TestCanonicalize:
                 "https://ats.rippling.com/acme",
                 "rippling",
             ),
+            "https://recruiting2.ultipro.com/BAY1006BML/JobBoard/abc-123/OpportunityDetail?opportunityId=x": (
+                "https://recruiting2.ultipro.com/BAY1006BML/JobBoard/abc-123/",
+                "ukg-ultipro",
+            ),
+            "https://recruiting.ultipro.com/ACME/JobBoard/": (
+                "https://recruiting.ultipro.com/ACME/JobBoard/",
+                "ukg-ultipro",
+            ),
         }
         for raw, expected in cases.items():
             assert _canonicalize(raw) == expected, raw

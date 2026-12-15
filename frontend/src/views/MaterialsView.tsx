@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ApplicationMaterial, MaterialKind } from '../types'
 import { CARD_CLASS, timeAgo } from '../components/jobcard-utils'
+import { TrashIcon } from '../components/badges'
 
 const KIND_FILTERS: { id: MaterialKind | 'all'; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -30,7 +31,7 @@ export function MaterialsView() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
-  const [importKind, setImportKind] = useState<MaterialKind>('resume')
+  const [importKind, setImportKind] = useState<MaterialKind | 'auto'>('auto')
   const [expanded, setExpanded] = useState<number | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -68,8 +69,13 @@ export function MaterialsView() {
     setError(null)
     setNotice(null)
     try {
-      const created = await api.uploadMaterials(Array.from(files), importKind)
-      setNotice(`Imported ${created.length} file${created.length === 1 ? '' : 's'}`)
+      const result = await api.uploadMaterials(Array.from(files), importKind)
+      const failed = result.errors.length
+      setNotice(
+        `Imported ${result.materials.length} file${result.materials.length === 1 ? '' : 's'}` +
+          (failed ? ` — ${failed} failed` : ''),
+      )
+      if (failed) setError(result.errors.join('\n'))
       await load()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed')
@@ -101,10 +107,11 @@ export function MaterialsView() {
         <div className="flex items-center gap-2">
           <select
             value={importKind}
-            onChange={(e) => setImportKind(e.target.value as MaterialKind)}
+            onChange={(e) => setImportKind(e.target.value as MaterialKind | 'auto')}
             className="rounded-lg bg-neutral-900 px-2 py-1.5 text-sm text-neutral-300 outline-none focus:ring-1 focus:ring-sky-500"
-            title="Kind for imported files"
+            title="Kind for imported files — Auto sorts each file by name/content"
           >
+            <option value="auto">Auto-detect</option>
             <option value="resume">Resumes</option>
             <option value="cover_letter">Cover letters</option>
           </select>
@@ -160,7 +167,9 @@ export function MaterialsView() {
       </p>
 
       {notice && <p className="text-sm text-emerald-400">{notice}</p>}
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && (
+        <p className="whitespace-pre-line text-sm text-red-400">{error}</p>
+      )}
       {loading && <p className="text-neutral-400">Loading materials…</p>}
       {!loading && !error && materials.length === 0 && (
         <div className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-neutral-400">
@@ -252,6 +261,7 @@ function MaterialEditor({
   onDeleted: () => void
 }) {
   const [filename, setFilename] = useState(material.filename)
+  const [kind, setKind] = useState<MaterialKind>(material.kind)
   const [role, setRole] = useState(material.role ?? '')
   const [company, setCompany] = useState(material.company ?? '')
   const [notes, setNotes] = useState(material.notes ?? '')
@@ -268,6 +278,7 @@ function MaterialEditor({
     try {
       await api.updateMaterial(material.id, {
         filename,
+        kind,
         role: role || null,
         company: company || null,
         notes: notes || null,
@@ -303,6 +314,15 @@ function MaterialEditor({
           placeholder="Filename"
           className="rounded-lg bg-neutral-950 px-3 py-1.5 text-sm text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
         />
+        <select
+          value={kind}
+          onChange={(e) => setKind(e.target.value as MaterialKind)}
+          className="rounded-lg bg-neutral-950 px-3 py-1.5 text-sm text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
+          title="Document kind"
+        >
+          <option value="resume">Resume</option>
+          <option value="cover_letter">Cover letter</option>
+        </select>
         <input
           value={role}
           onChange={(e) => setRole(e.target.value)}
@@ -340,9 +360,11 @@ function MaterialEditor({
         <button
           onClick={() => void remove()}
           disabled={deleting}
-          className="rounded-lg px-3 py-1.5 text-sm text-red-400 hover:bg-red-950 disabled:opacity-50"
+          aria-label="Delete material"
+          title={deleting ? 'Deleting…' : 'Delete material'}
+          className="rounded-lg px-2 py-1.5 text-red-400 hover:bg-red-950 disabled:opacity-50"
         >
-          {deleting ? 'Deleting…' : 'Delete'}
+          <TrashIcon />
         </button>
         {saved && <span className="text-xs text-emerald-400">saved</span>}
         {error && <span className="text-xs text-red-400">{error}</span>}

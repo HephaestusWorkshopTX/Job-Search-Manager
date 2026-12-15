@@ -8,6 +8,7 @@ vi.mock('../api', () => ({
   api: {
     getProfile: vi.fn(),
     saveProfile: vi.fn(),
+    listTrackedOrgs: vi.fn().mockResolvedValue([]),
   },
 }))
 

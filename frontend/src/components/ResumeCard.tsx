@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { ResumeInfo, UserProfile } from '../types'
+import { TrashIcon } from './badges'
 import { ResumeDocxPanel } from './ResumeDocxPanel'
 import { ResumeFormatPanel } from './ResumeFormatPanel'
 
@@ -16,6 +17,7 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
   const [loaded, setLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const [resumeTick, setResumeTick] = useState(0)
   const [showText, setShowText] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -69,6 +71,30 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
     }
   }
 
+  const restore = async () => {
+    if (
+      !window.confirm(
+        'Restore the original uploaded version of the resume? The current file becomes the backup.',
+      )
+    ) {
+      return
+    }
+    setRestoring(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const profile = await api.restoreResumeBackup()
+      onUploaded(profile)
+      setInfo(await api.getResume())
+      setResumeTick((t) => t + 1)
+      setNotice('Original uploaded resume restored')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Restore failed')
+    } finally {
+      setRestoring(false)
+    }
+  }
+
   return (
     <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
       <h3 className="text-sm font-semibold">Resume</h3>
@@ -89,6 +115,25 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
               >
                 download
               </a>
+              {info.filename.toLowerCase().endsWith('.docx') && (
+                <>
+                  <a
+                    href={api.resumeBackupUrl()}
+                    className="text-xs text-sky-400 hover:text-sky-300"
+                    title="Download the backup of the previous version"
+                  >
+                    backup
+                  </a>
+                  <button
+                    onClick={() => void restore()}
+                    disabled={restoring || deleting || uploading}
+                    className="text-xs text-amber-400 hover:text-amber-300 disabled:opacity-50"
+                    title="Restore the original uploaded version"
+                  >
+                    {restoring ? 'Restoring…' : 'restore original'}
+                  </button>
+                </>
+              )}
               {info.text && (
                 <button
                   onClick={() => setShowText((v) => !v)}
@@ -100,9 +145,11 @@ export function ResumeCard({ onUploaded }: { onUploaded: (p: UserProfile) => voi
               <button
                 onClick={() => void remove()}
                 disabled={deleting || uploading}
-                className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
+                aria-label="Delete resume"
+                title={deleting ? 'Deleting…' : 'Delete resume'}
+                className="rounded px-1.5 py-0.5 text-red-400 hover:bg-neutral-800 hover:text-red-300 disabled:opacity-50"
               >
-                {deleting ? 'Deleting…' : 'delete'}
+                <TrashIcon />
               </button>
             </div>
           ) : (

@@ -40,6 +40,26 @@ router = APIRouter(prefix="/profile", tags=["profile"])
 _RESUME_DIR = DATA_DIR / "resumes"
 _MAX_RESUME_BYTES = 10 * 1024 * 1024
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_BACKUP_NAME = "resume-backup.docx"
+_ORIGINAL_NAME = "resume-original.docx"
+
+
+def _backup_path() -> Path:
+    return _RESUME_DIR / _BACKUP_NAME
+
+
+def _original_path() -> Path:
+    return _RESUME_DIR / _ORIGINAL_NAME
+
+
+def _backup_master(template: Path) -> None:
+    """Rolling backup of the master .docx before any destructive
+    overwrite (upload/normalize/regenerate) — the previous file stays
+    restorable via /resume/restore."""
+    try:
+        _backup_path().write_bytes(template.read_bytes())
+    except OSError:
+        pass
 
 
 def _profile_or_404(session: Session) -> UserProfile:
@@ -228,9 +248,21 @@ async def upload_resume(
 
     profile = _profile_for_write(session)
     old_resume_text = profile.resume_text
+    from app.services import resume_docx
+
+    old_template = resume_docx.template_path(profile)
+    if old_template is not None and old_template.exists():
+        _backup_master(old_template)
     _RESUME_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = _SAFE_NAME_RE.sub("_", filename)[:120] or "resume"
     (_RESUME_DIR / safe_name).write_bytes(data)
+    if filename.lower().endswith(".docx"):
+        # Pristine-upload snapshot — /resume/restore always rolls back
+        # to this, no matter how many regenerations happened since.
+        try:
+            _original_path().write_bytes(data)
+        except OSError:
+            pass
 
     profile.resume_filename = filename
     profile.resume_text = text
@@ -291,6 +323,70 @@ def download_resume(session: Session = Depends(get_session)) -> Response:
     )
 
 
+@router.get("/resume/backup/download")
+def download_resume_backup(
+    session: Session = Depends(get_session),
+) -> Response:
+    """Serve the rolling backup of the previous master .docx — the
+    file as it was before the last upload/normalize/regenerate."""
+    _profile_or_404(session)
+    path = _backup_path()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="no backup exists")
+    return Response(
+        content=path.read_bytes(),
+        media_type=(
+            "application/vnd.openxmlformats-officedocument"
+            ".wordprocessingml.document"
+        ),
+        headers={
+            "Content-Disposition": (
+                'inline; filename="resume-backup.docx"'
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/resume/restore", response_model=ProfileRead)
+def restore_resume_backup(
+    session: Session = Depends(get_session),
+) -> UserProfile:
+    """Roll the master .docx back to the original uploaded version
+    (falling back to the rolling pre-overwrite backup) and re-extract
+    resume_text so matching sees the restored content."""
+    profile = _profile_for_write(session)
+    from app.services import resume_docx
+
+    template = resume_docx.template_path(profile)
+    backup = _backup_path()
+    # Prefer the pristine upload snapshot; fall back to the rolling
+    # backup for resumes uploaded before snapshots existed.
+    source = _original_path() if _original_path().is_file() else backup
+    if template is None or not source.is_file():
+        raise HTTPException(
+            status_code=409, detail="no restorable backup exists"
+        )
+    backup_bytes = source.read_bytes()
+    _backup_master(template)  # keep the current file as the new backup
+    template.write_bytes(backup_bytes)
+    old_text = profile.resume_text
+    try:
+        profile.resume_text = extract_resume_text(
+            profile.resume_filename or "resume.docx",
+            backup_bytes,
+        )
+    except ValueError:
+        pass
+    profile.updated_at = utcnow()
+    if profile.resume_text != old_text:
+        _mark_scores_stale(session)
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    return profile
+
+
 @router.delete("/resume", response_model=ProfileRead)
 def delete_resume(session: Session = Depends(get_session)) -> UserProfile:
     """Remove the stored master resume — file, extracted text, and
@@ -304,10 +400,15 @@ def delete_resume(session: Session = Depends(get_session)) -> UserProfile:
     profile.updated_at = utcnow()
     if filename:
         safe = _SAFE_NAME_RE.sub("_", filename)[:120] or "resume"
-        try:
-            (_RESUME_DIR / safe).unlink()
-        except FileNotFoundError:
-            pass
+        for path in (
+            (_RESUME_DIR / safe),
+            _backup_path(),
+            _original_path(),
+        ):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
     for listing in session.exec(select(JobListing)).all():
         if listing.score_version is not None:
             listing.score_version = None
@@ -374,6 +475,7 @@ def normalize_resume(
             status_code=422, detail="no matching formatting fixes"
         )
 
+    _backup_master(template)
     template.write_bytes(data)
     old_text = profile.resume_text
     try:
@@ -483,6 +585,7 @@ def regenerate_resume(
             status_code=500, detail=f"docx regeneration failed: {exc}"
         ) from exc
 
+    _backup_master(template)
     template.write_bytes(data)
     old_text = profile.resume_text
     try:
