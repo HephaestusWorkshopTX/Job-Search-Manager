@@ -1,0 +1,21 @@
+name: Security & PII Check
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Repo security test suite
+        run: python3 .githooks/test_repo_security.py
+      - name: Tracked-file scan
+        run: python3 .githooks/test_repo_security.py --scan-all
