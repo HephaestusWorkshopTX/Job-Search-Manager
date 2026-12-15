@@ -144,7 +144,7 @@ class TestIsJobRelated:
         # senders — capped into the review queue, not auto-accepted.
         assert (
             job_score(
-                "friend@gmail.com",
+                "friend@example.com",
                 "Invitation: Community Band Interview at Main Hall arrive "
                 "6:30 @ Mon Sep 28, 2026 6pm - 9pm (CDT) (Alex Rivera)",
                 "Community Band Interview — Join with Google Meet",
