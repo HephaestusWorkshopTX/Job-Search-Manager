@@ -5,8 +5,16 @@ from pathlib import Path
 from sqlmodel import Session, SQLModel, create_engine
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = Path(os.environ.get("DATA_DIR") or (_REPO_ROOT / "data"))
 _LEGACY_DB_PATH = Path(__file__).resolve().parent.parent / "jobsearch.db"
+_LEGACY_DATA_DIR = _LEGACY_DB_PATH.parent / "data"
+DATA_DIR = Path(
+    os.environ.get("DATA_DIR")
+    or (
+        _LEGACY_DATA_DIR
+        if _LEGACY_DB_PATH.exists() and _LEGACY_DATA_DIR.is_dir()
+        else _REPO_ROOT / "data"
+    )
+)
 DEFAULT_DB_PATH = (
     _LEGACY_DB_PATH if _LEGACY_DB_PATH.exists() else DATA_DIR / "jobsearch.db"
 )

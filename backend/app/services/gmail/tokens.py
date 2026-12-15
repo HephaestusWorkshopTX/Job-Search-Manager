@@ -28,14 +28,22 @@ class OAuthError(RuntimeError):
 
 
 def _data_dir() -> Path:
-    env_dir = os.environ.get("DATA_DIR")
+    env_dir = os.environ.get("DATA_DIR", "").strip()
     if env_dir:
         return Path(env_dir)
-    for candidate in (
+    candidates = (
         Path("/data"),
         Path(__file__).resolve().parents[4] / "data",
         Path.cwd() / "data",
-    ):
+    )
+    # Prefer a directory that already holds a token or credentials file so
+    # creating a sibling data dir (e.g. for scheduler.json) never shadows it.
+    for candidate in candidates:
+        if (candidate / "gmail_token.json").exists() or (
+            candidate / "gmail_token.creds.json"
+        ).exists():
+            return candidate
+    for candidate in candidates:
         if candidate.is_dir():
             return candidate
     return Path.cwd() / "data"
