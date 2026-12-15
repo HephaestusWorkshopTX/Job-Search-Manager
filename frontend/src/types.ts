@@ -285,3 +285,18 @@ export interface ApplicationMaterial {
   created_at: string
   updated_at: string
 }
+
+export interface GmailCredentialsSummary {
+  source: 'custom' | 'env'
+  client_id: string
+  secret_set: boolean
+  redirect_uri: string
+}
+
+export interface SchedulerSettings {
+  source: 'custom' | 'env'
+  gmail_sync_enabled: boolean
+  gmail_sync_interval_minutes: number
+  job_sources_enabled: boolean
+  job_sources_interval_hours: number
+}

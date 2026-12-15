@@ -16,7 +16,7 @@ for _env_candidate in (Path.cwd() / ".env", Path(__file__).resolve().parents[2] 
         load_dotenv(_env_candidate)
         break
 
-from app.api import applications, blocked, gmail, listings, materials, profile, threads, tracked_orgs  # noqa: E402
+from app.api import applications, blocked, gmail, listings, materials, profile, settings, threads, tracked_orgs  # noqa: E402
 from app.db import init_db  # noqa: E402
 from app.scheduler import start_scheduler, stop_scheduler  # noqa: E402
 
@@ -79,6 +79,7 @@ app.include_router(listings.router, prefix="/api")
 app.include_router(profile.router, prefix="/api")
 app.include_router(materials.router, prefix="/api")
 app.include_router(blocked.router, prefix="/api")
+app.include_router(settings.router, prefix="/api")
 
 
 @app.get("/api/health")

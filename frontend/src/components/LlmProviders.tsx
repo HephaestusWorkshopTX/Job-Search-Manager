@@ -9,6 +9,7 @@ interface DraftProvider {
   embedding_model: string
   embedding_batch: boolean
   api_key: string
+  key_set: boolean
 }
 
 function toDraft(p: LLMProviderSetting): DraftProvider {
@@ -19,6 +20,7 @@ function toDraft(p: LLMProviderSetting): DraftProvider {
     embedding_model: p.embedding_model ?? '',
     embedding_batch: p.embedding_batch ?? false,
     api_key: '',
+    key_set: p.key_set,
   }
 }
 
@@ -39,14 +41,32 @@ export function LlmProviders() {
     load().catch(() => setSettings({ source: 'env', providers: [] }))
   }, [load])
 
+  const hasNewApiKey = draft !== null && draft.some((d) => d.api_key.trim() !== '')
   const dirty =
     draft !== null &&
     settings !== null &&
-    JSON.stringify(draft.map((d) => ({ ...d, api_key: '' }))) !==
-      JSON.stringify(settings.providers.map(toDraft))
+    (hasNewApiKey ||
+      JSON.stringify(draft.map(({ api_key: _k, key_set: _s, ...rest }) => rest)) !==
+        JSON.stringify(
+          settings.providers.map((p) => {
+            const { api_key: _k, key_set: _s, ...rest } = toDraft(p)
+            return rest
+          }),
+        ))
 
   const update = (i: number, patch: Partial<DraftProvider>) =>
     setDraft((rows) => rows!.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+
+  const move = (i: number, delta: -1 | 1) =>
+    setDraft((rows) => {
+      if (!rows) return rows
+      const target = i + delta
+      if (target < 0 || target >= rows.length) return rows
+      const next = [...rows]
+      const [item] = next.splice(i, 1)
+      next.splice(target, 0, item)
+      return next
+    })
 
   const save = async () => {
     if (!draft) return
@@ -107,9 +127,7 @@ export function LlmProviders() {
       </p>
 
       <div className="mt-3 flex flex-col gap-2">
-        {draft.map((p, i) => {
-          const saved = settings.providers[i]
-          return (
+        {draft.map((p, i) => (
             <div
               key={i}
               className="rounded-lg border border-neutral-800 bg-neutral-950 p-2 md:grid md:grid-cols-[2rem_8rem_1fr_1fr_10rem_auto] md:items-center md:gap-2"
@@ -138,16 +156,37 @@ export function LlmProviders() {
                 type="password"
                 value={p.api_key}
                 onChange={(e) => update(i, { api_key: e.target.value })}
-                placeholder={saved?.key_set ? 'key saved — enter to replace' : 'api key (optional)'}
+                placeholder={p.key_set ? 'key saved — enter to replace' : 'api key (optional)'}
                 autoComplete="off"
                 className="rounded-md bg-neutral-900 px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-sky-500"
               />
-              <button
-                onClick={() => setDraft((rows) => rows!.filter((_, j) => j !== i))}
-                className="rounded-md px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-800 hover:text-red-400"
-              >
-                remove
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => move(i, -1)}
+                  disabled={i === 0}
+                  aria-label="Move provider up"
+                  className="rounded-md px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-30"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => move(i, 1)}
+                  disabled={i === draft.length - 1}
+                  aria-label="Move provider down"
+                  className="rounded-md px-1.5 py-1 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-30"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDraft((rows) => rows!.filter((_, j) => j !== i))}
+                  className="rounded-md px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-800 hover:text-red-400"
+                >
+                  remove
+                </button>
+              </div>
               </div>
               <div className="mt-2 flex items-center gap-3 md:col-span-6 md:mt-0">
                 <input
@@ -167,8 +206,7 @@ export function LlmProviders() {
                 </label>
               </div>
             </div>
-          )
-        })}
+        ))}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -183,6 +221,7 @@ export function LlmProviders() {
                 embedding_model: '',
                 embedding_batch: false,
                 api_key: '',
+                key_set: false,
               },
             ])
           }

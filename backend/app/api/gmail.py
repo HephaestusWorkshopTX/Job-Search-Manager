@@ -4,9 +4,11 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from sqlmodel import Session
 
 from app.db import get_session
+from app.scheduler import reschedule
 from app.services.gmail import sync as gmail_sync
 from app.services.gmail import tokens
 from app.services.gmail.client import GmailAPIError
@@ -15,9 +17,40 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/gmail", tags=["gmail"])
 
 
+class GmailCredentialsIn(BaseModel):
+    client_id: str = ""
+    client_secret: str = ""
+    redirect_uri: str = ""
+
+
 @router.get("/configured")
 def gmail_configured() -> dict[str, bool]:
     return {"configured": tokens.is_configured()}
+
+
+@router.get("/credentials")
+def get_gmail_credentials() -> dict:
+    return tokens.credentials_summary()
+
+
+@router.put("/credentials")
+def update_gmail_credentials(payload: GmailCredentialsIn) -> dict:
+    try:
+        summary = tokens.save_credentials(
+            payload.client_id,
+            payload.client_secret,
+            payload.redirect_uri,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    reschedule()
+    return summary
+
+
+@router.post("/disconnect")
+def gmail_disconnect() -> dict[str, bool]:
+    tokens.disconnect()
+    return {"connected": False}
 
 
 @router.get("/auth-url")
