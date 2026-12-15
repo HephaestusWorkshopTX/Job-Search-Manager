@@ -104,7 +104,7 @@ run_tests() {
   echo "Running PII check..."
   python3 "$SCRIPT_DIR/.githooks/check-pii.py" --all
   echo "Running backend pytest..."
-  (cd "$SCRIPT_DIR/backend" && .venv/bin/python -m pytest tests/ -q)
+  (cd "$SCRIPT_DIR/backend" && env -u GMAIL_TOKEN_FILE -u DATABASE_URL -u DATA_DIR .venv/bin/python -m pytest tests/ -q)
   echo "Running frontend test, lint, and build..."
   (cd "$SCRIPT_DIR/frontend" && npm test && npm run lint && npm run build)
   ok "All tests, lint, and build checks passed."
