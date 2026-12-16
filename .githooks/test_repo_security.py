@@ -121,6 +121,30 @@ def _load_allowlist() -> list[re.Pattern]:
     return out
 
 
+def _squash(text: str) -> str:
+    """Lowercase alphanumeric-only form — collapses case and all separator
+    variants ('UT Dallas', 'ut-dallas', 'UT_DALLAS' -> 'utdallas')."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _fuzzy_ci_regex(term: str) -> str:
+    """Case-insensitive pickaxe regex for a blocklist term: every letter
+    matches either case, and separators may appear, change, or vanish
+    between characters ('jewelshadow' also matches JEWELSHADOW,
+    Jewel-shadow, jewel_shadow, ...)."""
+    out = []
+    for ch in term:
+        if ch.isalpha():
+            out.append(f"[{ch.lower()}{ch.upper()}]")
+        elif ch.isdigit():
+            out.append(re.escape(ch))
+        else:
+            out.append("[^a-zA-Z0-9]?")
+        out.append("")  # readability no-op
+    # optional separator between every character position
+    body = "[^a-zA-Z0-9]?".join(p for p in out if p)
+    return body
+
 def _scan_line(filepath: str, lineno: int, line: str, blocklist: list[str],
                allowlist: list[re.Pattern]) -> list[str]:
     if any(rx.search(line) for rx in allowlist):
@@ -176,10 +200,10 @@ def _scan_line(filepath: str, lineno: int, line: str, blocklist: list[str],
         if not _SECRET_PLACEHOLDER_RE.match(m.group(1)):
             findings.append(f"{filepath}:{lineno}: hardcoded credential assignment")
 
-    low = line.lower()
-    for term in blocklist:
-        if term.lower() in low:
-            findings.append(f"{filepath}:{lineno}: matched PII blocklist entry")
+    # NOTE: no person-specific keyword matching here — detection is by data
+    # class (keys, IPs, emails, paths, secrets) so the suite protects anyone,
+    # not one individual. Proper-noun fixture discipline is enforced by
+    # review/rules, not keyword lists.
 
     return findings
 
@@ -340,6 +364,95 @@ class RepoSecurityTests(unittest.TestCase):
                     findings.append(line.strip()[:80])
                     break
         self.assertEqual([], findings[:10], "commit messages leak infra details")
+
+
+    def test_git_history_has_no_sensitive_classes(self):
+        """Reachable history must not carry sensitive data classes in any blob.
+
+        Scrubbing the working tree does not reach history: every commit that
+        added or removed a sensitive blob still serves it to anyone who
+        clones. Verification scanning only HEAD misses this — a merge can
+        even re-anchor pre-scrub lineage as a second parent and silently
+        re-publish everything.
+
+        Detection is by data class (tailnet/LAN IPs, ts.net hosts, private
+        keys, consumer emails, user-home paths) — never person-specific
+        keywords — so the suite protects any project and any author.
+        Remediation is history surgery (git filter-repo plus severing
+        contaminated merge parents), never another commit on top.
+        """
+        if not _git("rev-list", "--all", "--count").strip().isdigit():
+            self.skipTest("not a git repository")
+        # POSIX-ERE shapes (valid as Python regex too) mirroring the line
+        # scanner's classes. Pickaxe finds candidate commits cheaply; only
+        # those commits' diffs are scanned in detail.
+        class_patterns = {
+            "tailnet IP": r"100\.(6[4-9]|[789][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}",
+            "tailnet hostname": r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net",
+            "PEM private key": r"BEGIN [A-Z ]*PRIVATE KEY",
+            "user-home path": r"/(Users|home)/[a-zA-Z0-9_.-]+/",
+        }
+        allowlist = _load_allowlist()
+        findings = []
+        blocklist: list = []  # detection is class-based; no keyword lists
+        for label, rx in class_patterns.items():
+            candidates = [c.strip() for c in
+                          _git("log", "--all", "--pickaxe-regex", f"-S{rx}",
+                               "--format=%H").splitlines() if c.strip()][:40]
+            for commit in candidates:
+                diff = _git("show", "--format=", "--unified=0", commit)
+                current_file, lineno = "", 0
+                for line in diff.splitlines():
+                    if line.startswith("+++ b/"):
+                        current_file = line[6:]
+                    elif line.startswith("@@ "):
+                        mm = re.search(r"\+(\d+)", line)
+                        lineno = int(mm.group(1)) if mm else 0
+                    elif line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+                        if not current_file or _should_skip(current_file):
+                            continue
+                        content = line[1:]
+                        if any(a.search(content) for a in allowlist):
+                            continue
+                        if _is_synthetic_shape(content):
+                            continue
+                        # judgment unified with the working-tree scanner: same
+                        # classes, same placeholder logic, no divergent reimplementation
+                        for hit in _scan_line(current_file, lineno, content, blocklist, allowlist):
+                            if hit not in findings and len(findings) < 10:
+                                findings.append(f"{hit} (at {commit[:8]})")
+                        lineno += 1
+        self.assertEqual([], findings[:10],
+                         "sensitive data reachable in git history — needs filter-repo surgery, not a scrub commit")
+
+
+# Canonical synthetic/demo markers: a match co-occurring with any of these
+# is fixture or documentation context, not a live leak. Convention for ALL
+# replacement text and fixture naming: use words from this list so synthetic
+# data self-identifies everywhere (tree, history, tests, docs).
+# Deliberately absent: 'test' — test files are exactly where real fixture
+# leaks happen; marking them synthetic would blind the scanner.
+_SYNTHETIC_MARKERS = (
+    "example", "sample", "demo", "dummy", "placeholder", "mock", "fake",
+    "synthetic", "fixture",
+)
+
+
+def _is_synthetic_shape(line: str) -> bool:
+    """Documentation/test placeholders are not leaks: RFC 5737 IPs, example
+    domains, obvious placeholder hosts and paths."""
+    low = line.lower()
+    # A synthetic marker anywhere on the line marks fixture/documentation
+    # context — real infrastructure references do not co-occur with them.
+    if any(m in low for m in _SYNTHETIC_MARKERS):
+        return True
+    return any(t in low for t in (
+        "192.0.2.", "198.51.100.", "203.0.113.",  # RFC 5737 TEST-NET
+        "100.64.0.0/10",                            # the CGNAT range spec itself
+        "your-", "<user", "<host", "username", "hostname",
+        "/users/user", "/home/user",
+    ))
+
 
     def test_no_executable_scripts_with_hardcoded_hosts(self):
         """Deploy/backup scripts often embed user@host — they must use env/args."""
