@@ -1,21 +1,30 @@
-"""Markdown resume → PDF bytes.
+"""Resume → PDF bytes.
 
-Two paths:
+Preferred path (when a .docx master template and LibreOffice are
+available): render the tailored .docx via resume_docx + resume_style,
+then convert THAT exact .docx to PDF via headless LibreOffice so the
+PDF matches the DOCX's fonts, spacing, colors, rules, and multi-column
+layout 1:1.
 
-- ruleset (preferred): resume_style.styled_blocks assigns each line a
-  semantic role harvested from the master .docx; this renderer draws
-  it with fpdf2 — same colors/sizes/emphasis as the .docx export, with
-  Overlock bundled (OFL) and Aharoni approximated by DejaVu (it's a
-  Microsoft font we can't redistribute).
-- legacy: markdown → HTML → fpdf2.write_html, used when no .docx
-  master exists to harvest a ruleset from.
+Fallback paths (when no .docx master or no LibreOffice binary exists):
+- ruleset fpdf2 renderer (uses resume_style.styled_blocks)
+- legacy markdown → HTML → fpdf2.write_html
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
+import logging
 import math
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+from functools import lru_cache
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 import markdown
 from fpdf import FPDF
@@ -28,13 +37,190 @@ from app.services.resume_docx import (
     _parse_marked,
 )
 
+log = logging.getLogger(__name__)
+
 _ASSETS = Path(__file__).resolve().parent.parent / "assets"
 
 _BULLET_RE = re.compile(r"^\s*[-*•]\s+(.*\S)\s*$")
 _ORDERED_RE = re.compile(r"^\s*(\d+)[.)]\s+(.*\S)\s*$")
 
-_MARGIN = 15.0  # mm ≈ 0.6"
+_MARGIN = 12.7  # mm = 0.5"
 _LINE_PT = 1.15  # leading multiplier
+_PT_TO_MM = 25.4 / 72.0
+
+_WORD_NUMBERS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+}
+_TARGET_PAGES_RE = re.compile(
+    r"\b(\d+|one|two|three|four)\s+pages?\b", re.IGNORECASE
+)
+
+
+def parse_target_pages(length_limit: str | None) -> int | None:
+    """Extract a numeric page budget from a length directive like
+    '2 pages' or 'one page', or None when unspecified / word-based."""
+    if not length_limit:
+        return None
+    m = _TARGET_PAGES_RE.search(length_limit)
+    if not m:
+        return None
+    tok = m.group(1).lower()
+    if tok in _WORD_NUMBERS:
+        return _WORD_NUMBERS[tok]
+    try:
+        n = int(tok)
+        return n if 1 <= n <= 10 else None
+    except ValueError:
+        return None
+
+
+def _soffice_binary() -> str | None:
+    return shutil.which("soffice") or shutil.which("libreoffice")
+
+
+def libreoffice_available() -> bool:
+    return _soffice_binary() is not None
+
+
+def pdf_page_count(pdf_bytes: bytes) -> int:
+    """Count pages in a PDF byte buffer using pypdf."""
+    from pypdf import PdfReader
+
+    return len(PdfReader(io.BytesIO(pdf_bytes)).pages)
+
+
+def docx_to_pdf(docx_bytes: bytes, timeout: float = 30.0) -> bytes:
+    """Convert .docx bytes to .pdf bytes using headless LibreOffice.
+
+    Uses an isolated temporary user profile and fontconfig pointing at
+    the bundled app/assets fonts so concurrent requests and read-only
+    $HOME containers succeed reliably with matching typography.
+    """
+    binary = _soffice_binary()
+    if not binary:
+        raise FileNotFoundError(
+            "LibreOffice (soffice) is not installed on this host"
+        )
+    with tempfile.TemporaryDirectory(prefix="resume-pdf-") as tmp:
+        tmp_path = Path(tmp)
+        docx_path = tmp_path / "resume.docx"
+        docx_path.write_bytes(docx_bytes)
+        profile_uri = (tmp_path / "lo_profile").as_uri()
+        fc_cache = tmp_path / "fc_cache"
+        fc_cache.mkdir()
+        fonts_conf = tmp_path / "fonts.conf"
+        fonts_conf.write_text(
+            '<?xml version="1.0"?>\n'
+            '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n'
+            "<fontconfig>\n"
+            '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>\n'
+            f"  <dir>{xml_escape(str(_ASSETS))}</dir>\n"
+            f"  <cachedir>{xml_escape(str(fc_cache))}</cachedir>\n"
+            "</fontconfig>\n",
+            encoding="utf-8",
+        )
+        env = {
+            **os.environ,
+            "HOME": str(tmp_path),
+            "FONTCONFIG_FILE": str(fonts_conf),
+        }
+        cmd = [
+            binary,
+            f"-env:UserInstallation={profile_uri}",
+            "--headless",
+            "--norestore",
+            "--nofirststartwizard",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(tmp_path),
+            str(docx_path),
+        ]
+        res = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        pdf_path = tmp_path / "resume.pdf"
+        if res.returncode != 0 or not pdf_path.is_file():
+            raise RuntimeError(
+                f"LibreOffice PDF conversion failed (rc={res.returncode}): "
+                f"{(res.stderr or res.stdout or 'no output').strip()}"
+            )
+        pdf_bytes = pdf_path.read_bytes()
+        if not pdf_bytes.startswith(b"%PDF-"):
+            raise RuntimeError(
+                "LibreOffice produced invalid PDF output (missing %PDF header)"
+            )
+        return pdf_bytes
+
+
+@lru_cache(maxsize=16)
+def _render_bundle_cached(
+    md_hash: str,
+    md_text: str,
+    template_str: str,
+    mtime_ns: int,
+    target_pages: int | None,
+) -> tuple[bytes, bytes | None]:
+    """Build tailored .docx and (when LibreOffice is available) its
+    exact converted .pdf, applying up to 2 gentle vertical-spacing
+    compaction passes when the document slightly overflows target_pages."""
+    from app.services import resume_docx, resume_style
+
+    template_path = Path(template_str)
+    ruleset = resume_style.ruleset_for(template_path)
+    docx_bytes = resume_docx.markdown_to_docx(
+        md_text, template_path, ruleset=ruleset
+    )
+    if not libreoffice_available():
+        return docx_bytes, None
+
+    pdf_bytes = docx_to_pdf(docx_bytes)
+    if target_pages is not None:
+        pages = pdf_page_count(pdf_bytes)
+        if pages > target_pages:
+            log.info(
+                "Tailored resume rendered to %d pages (target %d); "
+                "applying gentle vertical compaction",
+                pages,
+                target_pages,
+            )
+            best_docx, best_pdf, best_pages = docx_bytes, pdf_bytes, pages
+            for level in (1, 2):
+                cand_docx = resume_docx.compact_docx_vertical(docx_bytes, level=level)
+                cand_pdf = docx_to_pdf(cand_docx)
+                cand_pages = pdf_page_count(cand_pdf)
+                if cand_pages < best_pages:
+                    best_docx, best_pdf, best_pages = cand_docx, cand_pdf, cand_pages
+                if cand_pages <= target_pages:
+                    log.info(
+                        "Tailored resume compacted to %d page(s) at level %d",
+                        cand_pages,
+                        level,
+                    )
+                    break
+            docx_bytes, pdf_bytes = best_docx, best_pdf
+    return docx_bytes, pdf_bytes
+
+
+def render_tailored_bundle(
+    md_text: str,
+    template_path: Path,
+    target_pages: int | None = None,
+) -> tuple[bytes, bytes | None]:
+    """Cached (docx_bytes, pdf_bytes | None) pair so /resume.docx and
+    /resume.pdf serve the exact same fitted DOCX and its converted PDF."""
+    st = template_path.stat()
+    md_hash = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
+    return _render_bundle_cached(
+        md_hash, md_text, str(template_path), st.st_mtime_ns, target_pages
+    )
 
 
 def _flatten_lists(md_text: str) -> str:
@@ -183,9 +369,15 @@ def _est_row_lines(pdf: FPDF, text: str, col_w_mm: float, size_pt: float) -> int
     return max(1, math.ceil(w_mm / max(col_w_mm - 1.5, 8.0)))
 
 
+def _line_height_mm(base) -> float:
+    size = base.size or 10
+    return max(3.5, size * _LINE_PT * _PT_TO_MM)
+
+
 def _render_inline(pdf: FPDF, text: str, base) -> None:
     """Write marked text with per-segment font/color; {hr} tokens
     become drawn rules on their own line."""
+    line_h = _line_height_mm(base)
     for seg_text, bold, italic, color in _segments(text):
         if seg_text.startswith("\x00HR\x00"):
             hr_color = seg_text[5:] or None
@@ -207,12 +399,13 @@ def _render_inline(pdf: FPDF, text: str, base) -> None:
         except Exception:
             pdf.set_font("dejavu", eff_style or "", base.size or 10)
         pdf.set_text_color(*_hex_rgb(color) if color else _hex_rgb(base.color))
-        pdf.write(None, seg_text)
+        pdf.write(line_h, seg_text)
 
 
 def _block_gap(base) -> float:
-    size = base.size or 10
-    return max(1.2, size * 0.28)
+    """Line advance after pdf.write(): at least one full line height
+    so consecutive paragraphs never collide vertically."""
+    return _line_height_mm(base) + 0.6
 
 
 def _render_table(pdf: FPDF, rows: list[list[str]], spec) -> None:
@@ -337,7 +530,8 @@ def _styled_pdf(md_text: str, ruleset) -> bytes:
             pdf.ln(1.6)
         else:
             prefix = "\u2022 " if kind == "bullet" else ""
-            _render_inline(pdf, prefix + text, spec)
+            out_text = text.upper() if props.get("all_caps") else text
+            _render_inline(pdf, prefix + out_text, spec)
             pdf.ln(_block_gap(spec))
         i += 1
     return bytes(pdf.output())

@@ -194,3 +194,121 @@ class TestRulesetPdf:
         md = _MD + "\nA | B | C\nD | E | F\n"
         pdf = resume_pdf.markdown_to_pdf(md, ruleset)
         assert pdf[:5] == b"%PDF-"
+
+
+class TestLayoutRegressionClasses:
+    """Structural regression tests for multi-column isolation, blank-line
+    bloat, un-prefixed names, Heading-1 skills lines, and all-caps heads."""
+
+    def test_cols_isolates_preceding_header_and_summary(self, tmp_path) -> None:
+        from docx.oxml.ns import qn
+
+        p = tmp_path / "master.docx"
+        _master(p)
+        rs = extract_ruleset(p)
+        md = (
+            "Jane Doe\n"
+            "jane@example.com | 555-0100\n\n"
+            "Systems engineer summary paragraph.\n\n"
+            "Trait A | Trait B | Trait C | Trait D\n\n"
+            "### Experience\n\n"
+            "**Senior Engineer**\n"
+            "*Acme Corp • 2020 – Present*\n"
+            "- Delivered systems\n"
+        )
+        data = resume_docx.markdown_to_docx(md, p, ruleset=rs)
+        out = Document(__import__("io").BytesIO(data))
+        sects = []
+        for idx, para in enumerate(out.paragraphs):
+            p_pr = para._p.pPr
+            sect = p_pr.find(qn("w:sectPr")) if p_pr is not None else None
+            if sect is not None:
+                sects.append((idx, resume_docx._sect_props_el(sect)))
+        # Must close the 1-col header+summary section BEFORE the N-col section
+        assert len(sects) >= 2
+        assert sects[0][1]["cols"] == 1
+        assert sects[1][1]["cols"] >= 2
+        assert sects[1][1]["type"] == "continuous"
+        # First column section break sits AFTER summary and BEFORE first trait
+        texts = [para.text.strip() for para in out.paragraphs]
+        summary_i = next(i for i, t in enumerate(texts) if "summary paragraph" in t)
+        trait_i = next(i for i, t in enumerate(texts) if t == "Trait A")
+        assert summary_i < sects[0][0] < trait_i < sects[1][0]
+        # Trailing body sectPr resumes continuously in 1 column
+        body_sect = out.element.body.find(qn("w:sectPr"))
+        body_props = resume_docx._sect_props_el(body_sect)
+        assert body_props["type"] == "continuous"
+        assert body_props["cols"] == 1
+
+    def test_unprefixed_first_line_gets_name_role(self, ruleset) -> None:
+        md = "Alex Rivera\nEngineer | Builder\nalex@example.com\n\n### Experience\n"
+        blocks = styled_blocks(md, ruleset)
+        assert blocks[0][2]["role"] == "name"
+        assert blocks[0][1] == "Alex Rivera"
+        assert blocks[1][2]["role"] == "contact"
+        assert blocks[1][2]["contact_i"] == 0
+
+    def test_bare_markdown_blank_lines_do_not_bloat_blocks(self, ruleset) -> None:
+        md = (
+            "# Alex Rivera\n\n\n"
+            "### Skills\n\n"
+            "**Category A**\nValue A\n\n"
+            "**Category B**\nValue B\n"
+        )
+        blocks = styled_blocks(md, ruleset)
+        empty_body = [
+            b for b in blocks
+            if b[0] == "body" and not b[1].strip() and b[2].get("role") != "hr"
+        ]
+        assert empty_body == []
+
+    def test_skills_heading1_lines_do_not_pollute_subhead(self, tmp_path) -> None:
+        from docx.shared import Twips
+
+        doc = Document()
+        doc.add_paragraph("Alex Rivera")
+        doc.add_paragraph("alex@example.com")
+        doc.add_paragraph("EXPERIENCE", style="Heading 1")
+        jt = doc.add_paragraph("Lead Engineer")
+        jt.runs[0].font.size = Pt(14)
+        meta = doc.add_paragraph("Acme Corp • 2020 – Present")
+        meta.runs[0].font.color.rgb = RGBColor(0x04, 0x90, 0x93)
+        sub = doc.add_paragraph("Leadership")
+        sub.runs[0].bold = True
+        sub.runs[0].font.color.rgb = RGBColor(0x04, 0x90, 0x93)
+        doc.add_paragraph("Led team", style="List Bullet")
+        doc.add_paragraph("SKILLS", style="Heading 1")
+        # Skills lines styled as Heading 1 with hanging indent — must stay in skills
+        for label, vals in [
+            ("Domain A", "Skill 1, Skill 2, Skill 3, Skill 4"),
+            ("Domain B", "Skill 5, Skill 6, Skill 7, Skill 8"),
+            ("Domain C", "Skill 9, Skill 10, Skill 11, Skill 12"),
+        ]:
+            lp = doc.add_paragraph(label, style="Heading 1")
+            lp.runs[0].bold = True
+            vp = doc.add_paragraph(vals, style="Heading 1")
+            vp.paragraph_format.left_indent = Twips(360)
+            vp.paragraph_format.first_line_indent = Twips(-360)
+            vp.runs[0].font.color.rgb = RGBColor(0x04, 0x90, 0x93)
+        p = tmp_path / "skills_h1.docx"
+        doc.save(p)
+
+        rs = extract_ruleset(p)
+        assert rs.section_all_caps is True
+        # Subhead must not inherit the 360-twip skills_value indent
+        assert (rs.roles["subhead"].ind or {}).get("start") != "360"
+        # skills_value normalizes hanging == start to hanging=0
+        assert (rs.roles["skills_value"].ind or {}).get("hanging") == "0"
+        # Non-bold job_title in master stays non-bold (no default bold override)
+        assert rs.roles["job_title"].bold is False
+
+    def test_section_all_caps_propagates_to_docx(self, tmp_path, ruleset) -> None:
+        from docx.oxml.ns import qn
+
+        p = tmp_path / "master.docx"
+        _master(p)
+        data = resume_docx.markdown_to_docx(_MD, p, ruleset=ruleset)
+        out = Document(__import__("io").BytesIO(data))
+        exp = next(para for para in out.paragraphs if para.text.strip() == "Experience")
+        assert exp.runs[0]._r.rPr is not None
+        assert exp.runs[0]._r.rPr.find(qn("w:caps")) is not None

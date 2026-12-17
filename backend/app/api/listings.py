@@ -731,11 +731,26 @@ def update_listing_cover_letter(
     return listing
 
 
+def _resume_target_pages(profile: UserProfile | None) -> int | None:
+    from app.services.ai.tailor import DEFAULT_RESUME_LENGTH
+    from app.services.resume_pdf import parse_target_pages
+
+    limit = (profile.resume_length_limit if profile else None) or DEFAULT_RESUME_LENGTH
+    return parse_target_pages(limit)
+
+
 @router.get("/{listing_id}/resume.pdf")
 def listing_resume_pdf(
     listing_id: int, session: Session = Depends(get_session)
 ) -> Response:
-    """Render the stored tailored-resume Markdown to PDF on demand."""
+    """Render the stored tailored-resume Markdown to PDF on demand.
+
+    When a .docx master template exists and LibreOffice is installed,
+    renders the tailored .docx first and converts THAT exact .docx to
+    PDF so both exports share identical fonts, columns, spacing, and
+    page fit. Falls back to the fpdf2 renderer only when no .docx master
+    exists or LibreOffice is absent.
+    """
     listing = session.get(JobListing, listing_id)
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing not found")
@@ -743,20 +758,38 @@ def listing_resume_pdf(
     markdown_text = tailored.get("markdown")
     if tailored.get("status") != "done" or not markdown_text:
         raise HTTPException(status_code=409, detail="no tailored resume yet")
-    from app.services import resume_docx, resume_style
-    from app.services.resume_pdf import markdown_to_pdf
+    from app.services import resume_docx, resume_pdf, resume_style
 
-    # Ruleset path when a .docx master exists — PDF mirrors the docx
-    # export's role-based formatting; otherwise legacy markdown render.
     profile = session.exec(select(UserProfile)).first()
     template = resume_docx.template_path(profile)
-    ruleset = (
-        resume_style.ruleset_for(template)
-        if template is not None and template.suffix == ".docx"
-        else None
-    )
+    pdf_bytes: bytes | None = None
+    if template is not None and template.suffix.lower() == ".docx":
+        target_pages = _resume_target_pages(profile)
+        try:
+            _docx_bytes, pdf_bytes = resume_pdf.render_tailored_bundle(
+                markdown_text, template, target_pages=target_pages
+            )
+        except Exception as exc:
+            log.exception(
+                "DOCX→PDF conversion failed for listing %s", listing_id
+            )
+            raise HTTPException(
+                status_code=500, detail=f"pdf export failed: {exc}"
+            ) from exc
+        if pdf_bytes is None:
+            log.warning(
+                "LibreOffice unavailable — falling back to fpdf2 renderer "
+                "for listing %s",
+                listing_id,
+            )
+            pdf_bytes = resume_pdf.markdown_to_pdf(
+                markdown_text, resume_style.ruleset_for(template)
+            )
+    else:
+        pdf_bytes = resume_pdf.markdown_to_pdf(markdown_text, None)
+
     return Response(
-        content=markdown_to_pdf(markdown_text, ruleset),
+        content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="tailored-resume.pdf"'},
     )
@@ -777,7 +810,7 @@ def listing_resume_docx(
     if tailored.get("status") != "done" or not markdown_text:
         raise HTTPException(status_code=409, detail="no tailored resume yet")
 
-    from app.services import resume_docx
+    from app.services import resume_docx, resume_pdf
 
     profile = session.exec(select(UserProfile)).first()
     template = resume_docx.template_path(profile)
@@ -790,15 +823,9 @@ def listing_resume_docx(
             ),
         )
     try:
-        # The ruleset harvested from the master maps markdown
-        # structure onto semantic roles — deterministic styling that
-        # doesn't depend on content matching.
-        from app.services import resume_style
-
-        data = resume_docx.markdown_to_docx(
-            markdown_text,
-            template,
-            ruleset=resume_style.ruleset_for(template),
+        target_pages = _resume_target_pages(profile)
+        data, _pdf = resume_pdf.render_tailored_bundle(
+            markdown_text, template, target_pages=target_pages
         )
     except Exception as exc:
         raise HTTPException(

@@ -69,6 +69,9 @@ class Ruleset:
     contact: list[RoleSpec] = field(default_factory=list)
     hr_color: str = "000000"
     section_rule: bool = True  # emit {hr} after section headings
+    section_all_caps: bool = False  # master section heads are ALL-CAPS
+    hr_mark_sz: str | None = None  # half-pt mark height of {hr} paras
+    job_before_twips: int = 160  # vertical gap before consecutive jobs
     cols: dict | None = None  # {"num": int, "space": str}
     cols_numpr: object | None = None  # numbering used inside col regions
 
@@ -234,11 +237,15 @@ def _rpr_pdf(rpr, style_font):
 
 def _signature(para) -> tuple:
     """Coarse format signature for mode-clustering candidates."""
+    fonts = tuple(
+        sorted({r.font.name for r in para.runs if r.text.strip() and r.font.name})
+    )
     return (
         _all_bold(para),
         any(r.italic for r in para.runs if r.text.strip()),
         tuple(sorted(_para_colors(para))),
         tuple(sorted(_para_sizes(para))),
+        fonts,
     )
 
 
@@ -314,17 +321,25 @@ def _spec_from_para(role: str, para, doc: Document) -> RoleSpec:
     size, color, bold, italic, font = _rpr_pdf(
         rpr, _style_font(doc, style_name)
     )
+    ind = _ind_props(para)
+    # Master skills_value lines sometimes use a leading tab with
+    # hanging == start to create a block indent; markdown lines have no
+    # leading tab, so normalize hanging to 0 to keep clean block indent.
+    if role == "skills_value" and ind:
+        start_val = ind.get("start") or ind.get("left")
+        if start_val and ind.get("hanging") == start_val:
+            ind = {**ind, "hanging": "0"}
     return RoleSpec(
         role=role,
         style=style_name,
         rpr=rpr,
         spacing=_spacing_props(para),
-        ind=_ind_props(para),
+        ind=ind,
         numpr=_numpr_xml(para),
         size=size if size is not None else d_size,
         color=color if color is not None else d_color,
-        bold=bold or d_bold,
-        italic=italic or d_italic,
+        bold=bold,
+        italic=italic,
         font=font,
     )
 
@@ -411,10 +426,18 @@ def _classify_paras(doc: Document) -> tuple[dict[str, list], str | None]:
                 name_seen = True
             else:
                 role = "contact"
-        elif _is_heading_paragraph(para):
+        elif _is_heading_paragraph(para) and (
+            not in_skills or (
+                bool([c for c in text if c.isalpha()])
+                and all(c.upper() == c for c in text if c.isalpha())
+            )
+        ):
             # Master's job titles are heading-styled paragraphs too —
             # real section heads are ALL-CAPS (and usually followed by
             # an {hr} rule); title-case headings are job/entry titles.
+            # Inside a Skills section, only an ALL-CAPS section heading
+            # exits skills — skill value lines styled with Heading 1
+            # must fall through to the in_skills branch below.
             letters = [c for c in text if c.isalpha()]
             is_caps = bool(letters) and all(
                 c.upper() == c for c in letters
@@ -442,13 +465,25 @@ def _classify_paras(doc: Document) -> tuple[dict[str, list], str | None]:
                 role = "skills_value"
         else:
             nxt = _next_content(paras, i)
-            if _all_bold(para) and nxt is not None:
+            first_bold = any(
+                r.bold for r in para.runs if r.text.strip()
+            ) and next((bool(r.bold) for r in para.runs if r.text.strip()), False)
+            if (_all_bold(para) or max(_para_sizes(para), default=0) >= 13) and nxt is not None:
                 if _looks_meta(nxt):
                     role = "job_title"
-                else:
+                elif _all_bold(para):
                     role = "subhead"
+                else:
+                    role = "body"
             elif _looks_meta(para) and prev_role == "job_title":
                 role = "meta"
+            elif (
+                nxt is not None
+                and _is_bullet_paragraph(nxt)
+                and len(text) <= 120
+                and (first_bold or bool(_para_colors(para)))
+            ):
+                role = "subhead"
             elif _all_bold(para) and len(text) <= 48:
                 role = "subhead"
             else:
@@ -456,6 +491,44 @@ def _classify_paras(doc: Document) -> tuple[dict[str, list], str | None]:
         buckets.setdefault(role, []).append(para)
         prev_role = role
     return buckets, section_name
+
+
+def _harvest_job_gap(doc: Document, job_paras: list) -> int:
+    """Infer inter-job vertical gap (twips) from spacer paragraphs or
+    direct space-before on job_title paragraphs in the master."""
+    if not job_paras:
+        return 160
+    paras = list(doc.paragraphs)
+    idx_by_el = {p._p: i for i, p in enumerate(paras)}
+    gaps: list[int] = []
+    for jp in job_paras:
+        sp = _spacing_props(jp)
+        if sp and sp.get("before"):
+            try:
+                v = int(sp["before"])
+                if v > 0:
+                    gaps.append(v)
+                    continue
+            except ValueError:
+                pass
+        idx = idx_by_el.get(jp._p)
+        if idx is not None and idx > 0:
+            prev = paras[idx - 1]
+            if not prev.text.strip() and not _is_hr_only(prev) and not _has_sect_pr(prev):
+                p_pr = prev._p.pPr
+                rpr = p_pr.find(qn("w:rPr")) if p_pr is not None else None
+                sz = rpr.find(qn("w:sz")) if rpr is not None else None
+                if sz is not None and sz.get(qn("w:val")):
+                    try:
+                        # Half-points → twips (1 pt = 20 twips → half-pt * 10)
+                        gaps.append(int(sz.get(qn("w:val"))) * 10)
+                        continue
+                    except ValueError:
+                        pass
+                gaps.append(180)
+    if not gaps:
+        return 160
+    return max(80, min(240, min(gaps)))
 
 
 def extract_ruleset(template_path: Path, doc: Document | None = None) -> Ruleset:
@@ -479,12 +552,25 @@ def extract_ruleset(template_path: Path, doc: Document | None = None) -> Ruleset
     ]
 
     hr_color = "000000"
+    hr_mark_sz = None
     for p in buckets.get("hr", []):
-        c = _hr_color(p)
-        if c:
-            hr_color = c
-            break
+        if hr_color == "000000":
+            c = _hr_color(p)
+            if c:
+                hr_color = c
+        p_pr = p._p.pPr
+        rpr = p_pr.find(qn("w:rPr")) if p_pr is not None else None
+        sz = rpr.find(qn("w:sz")) if rpr is not None else None
+        if sz is not None and sz.get(qn("w:val")):
+            val = sz.get(qn("w:val"))
+            if hr_mark_sz is None or int(val) < int(hr_mark_sz):
+                hr_mark_sz = val
     section_rule = bool(buckets.get("hr"))
+    sec_paras = buckets.get("section", [])
+    section_all_caps = bool(sec_paras) and all(
+        p.text.strip().upper() == p.text.strip() for p in sec_paras
+    )
+    job_before_twips = _harvest_job_gap(doc, buckets.get("job_title", []))
 
     cols = None
     cols_numpr = None
@@ -520,6 +606,9 @@ def extract_ruleset(template_path: Path, doc: Document | None = None) -> Ruleset
         contact=contact,
         hr_color=hr_color,
         section_rule=section_rule,
+        section_all_caps=section_all_caps,
+        hr_mark_sz=hr_mark_sz,
+        job_before_twips=job_before_twips,
         cols=cols,
         cols_numpr=cols_numpr,
     )
@@ -605,6 +694,10 @@ def _md_blocks_with_extras(md_text: str):
 _BOLD_LINE_RE = re.compile(r"^\*\*.+\*\*\s*$")
 _ITALIC_LINE_RE = re.compile(r"^\*[^*\n]+\*\s*$")
 _SKILLS_ITEM_RE = re.compile(r"^\*\*(.+?):\*\*\s*(.*)$", re.S)
+_CONTACT_LIKE_RE = re.compile(
+    r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}|https?://|linkedin\.com|github\.com",
+    re.I,
+)
 
 
 def _is_bold_only(text: str) -> bool:
@@ -618,6 +711,40 @@ def _is_italic_only(text: str) -> bool:
     return bool(_ITALIC_LINE_RE.match(t))
 
 
+def _strip_outer_bold(text: str) -> str:
+    t = text.strip()
+    return t[2:-2].strip() if _is_bold_only(t) else text
+
+
+def _strip_outer_italic(text: str) -> str:
+    t = text.strip()
+    return t[1:-1].strip() if _is_italic_only(t) else text
+
+
+def _with_spacing(spec: RoleSpec | None, **overrides: str) -> dict:
+    base = dict((spec.spacing if spec is not None else None) or {})
+    base.update(overrides)
+    return base
+
+
+def _hr_props(ruleset: Ruleset) -> dict:
+    mark_pt = "6"
+    if ruleset.hr_mark_sz:
+        try:
+            # Cap the rule paragraph's vertical footprint so the thin
+            # divider sits cleanly under its heading without leaving a
+            # full blank line of whitespace.
+            mark_pt = f"{min(8.0, int(ruleset.hr_mark_sz) / 2):g}"
+        except ValueError:
+            pass
+    return {
+        "role": "hr",
+        "keep_next": True,
+        "mark": {"size": mark_pt},
+        "spacing": {"before": "0", "after": "40", "line": "140", "lineRule": "exact"},
+    }
+
+
 def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
     """Parse markdown and assign each block a semantic role.
 
@@ -627,6 +754,7 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
     pagebreak)."""
     blocks = list(_md_blocks_with_extras(md_text))
     out: list[tuple] = []
+    name_seen = False
     contact_idx = 0
     in_skills = False
     prev_role: str | None = None
@@ -639,6 +767,13 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
     pos_of = {bi: n for n, bi in enumerate(content_idx)}
 
     for idx, (kind, text, props) in enumerate(blocks):
+        # In standard LLM Markdown, bare blank lines are structural
+        # separators — turning them into empty paragraphs bloats vertical
+        # spacing and breaks 2-page fit. Preserve only explicitly marked
+        # spacers (e.g. {pm}/{sp}).
+        if kind == "body" and not text.strip() and not props:
+            continue
+
         role = None
         emit_text = text
         emit_kind = kind
@@ -646,18 +781,26 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
 
         if kind == "title":
             role = "name"
+            name_seen = True
         elif kind == "header":
-            # Contact block is positional but bounded — the master's
-            # header is name + a few short contact lines; anything
-            # longer (summary paragraphs) is body content, not contact.
-            if contact_idx < len(ruleset.contact) and len(
-                _strip_markup(text)
-            ) <= 120:
+            plain = _strip_markup(text)
+            if (
+                not name_seen
+                and len(plain) <= 80
+                and not _CONTACT_LIKE_RE.search(plain)
+            ):
+                role = "name"
+                name_seen = True
+            elif contact_idx < len(ruleset.contact) and len(plain) <= 120:
                 role = "contact"
                 emit_props["contact_i"] = contact_idx
+                contact_idx += 1
             else:
                 role = "body"
-            contact_idx += 1
+                if prev_role in ("name", "contact") and "spacing" not in emit_props:
+                    emit_props["spacing"] = _with_spacing(
+                        ruleset.roles.get("body"), before="120"
+                    )
         elif kind == "heading":
             # LLM dialect: ### = sections; job titles arrive as **bold**
             # lines. Any heading → section role.
@@ -667,6 +810,8 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
             elif plain:
                 in_skills = False
             role = "section"
+            if ruleset.section_all_caps:
+                emit_props["all_caps"] = True
         elif kind == "table":
             role = "table"
         elif kind == "cols_open":
@@ -679,6 +824,17 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
             )
             emit_text = f":::cols {num}" + (f" space={space}" if space else "")
             role = "cols"
+            # Add gentle breathing room between a preceding prose block
+            # (e.g. summary) and the multi-column traits strip.
+            if out and out[-1][2].get("role") == "body":
+                p_kind, p_text, p_props = out[-1]
+                p_props = dict(p_props)
+                p_props["spacing"] = {
+                    **(_with_spacing(ruleset.roles.get("body"))),
+                    **(p_props.get("spacing") or {}),
+                    "after": "100",
+                }
+                out[-1] = (p_kind, p_text, p_props)
         elif kind == "cols_close":
             role = "cols"
         elif kind == "pagebreak":
@@ -689,7 +845,7 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
             m = _SKILLS_ITEM_RE.match(text.strip()) if in_skills else None
             if m:
                 label, values = m.group(1).strip(), m.group(2).strip()
-                out.append(("body", f"**{label}:**", {"role": "skills_label"}))
+                out.append(("body", f"{label}:", {"role": "skills_label"}))
                 if values:
                     out.append(("body", values, {"role": "skills_value"}))
                     prev_role = "skills_value"
@@ -703,12 +859,14 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                 role = "hr"
                 color = ruleset.hr_color
                 emit_text = "{hr" + (f",c={color}" if color else "") + "}"
+                emit_props.update(_hr_props(ruleset))
             elif in_skills:
                 plain = _strip_markup(text)
                 if _is_bold_only(text) or (
                     len(plain) <= 48 and not _is_italic_only(text)
                 ):
                     role = "skills_label"
+                    emit_text = _strip_outer_bold(text)
                 else:
                     role = "skills_value"
             else:
@@ -726,8 +884,10 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                         role = "job_title"
                     else:
                         role = "subhead"
+                    emit_text = _strip_outer_bold(text)
                 elif _is_italic_only(text):
                     role = "meta" if prev_role == "job_title" else "subhead"
+                    emit_text = _strip_outer_italic(text)
                 elif (
                     prev_role == "job_title"
                     and "•" in text
@@ -738,6 +898,23 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                     role = "subhead"
                 else:
                     role = "body"
+
+        # Apply inter-block vertical spacing derived from the master
+        # template instead of relying on empty blank paragraphs.
+        if role == "job_title" and prev_role not in (None, "section", "hr"):
+            if "spacing" not in emit_props:
+                emit_props["spacing"] = _with_spacing(
+                    ruleset.roles.get("job_title"),
+                    before=str(ruleset.job_before_twips),
+                )
+        elif role == "subhead" and prev_role == "bullet":
+            sub_spec = ruleset.roles.get("subhead")
+            has_before = bool((sub_spec.spacing or {}).get("before")) if sub_spec else False
+            if "spacing" not in emit_props and not has_before:
+                emit_props["spacing"] = _with_spacing(sub_spec, before="40")
+
+        if role in ("section", "job_title", "subhead", "skills_label", "hr"):
+            emit_props["keep_next"] = True
 
         if role is not None:
             emit_props["role"] = role
@@ -750,7 +927,7 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                     "{hr"
                     + (f",c={ruleset.hr_color}" if ruleset.hr_color else "")
                     + "}",
-                    {"role": "hr"},
+                    _hr_props(ruleset),
                 )
             )
         if role:

@@ -66,16 +66,23 @@ def _header_lines(resume_text: str) -> list[str]:
     return [line.strip() for line in lines[:end] if line.strip()]
 
 
+_LINK_LINE_RE = re.compile(
+    r"https?://|linkedin\.com|github\.com|[\w-]+\.(?:com|ee|io|dev|me|org)/\S+",
+    re.IGNORECASE,
+)
+
+
 def _contact_block(resume_text: str) -> list[str]:
-    """The header's contact line plus a trailing location line, if any."""
+    """The header's contact line plus any trailing link/location lines."""
     header = _header_lines(resume_text)
     for i, line in enumerate(header):
         if _CONTACT_LINE_RE.search(line):
             block = [line]
-            # Location usually follows the contact line and carries no
-            # contact signal itself — include it when it's short.
-            if i + 1 < len(header) and len(header[i + 1]) <= 60:
-                block.append(header[i + 1])
+            for nxt in header[i + 1 :]:
+                if len(nxt) <= 60 or (len(nxt) <= 140 and _LINK_LINE_RE.search(nxt)):
+                    block.append(nxt)
+                else:
+                    break
             return block
     return []
 
@@ -102,12 +109,26 @@ def _ensure_contact_info(markdown: str, resume_text: str) -> str:
 # ─── Shared inputs ───────────────────────────────────────────────────
 
 
+_XML_ARTIFACT_LINE_RE = re.compile(r"^\s*100000\s*$")
+
+
+def _strip_extraction_noise(raw_text: str) -> str:
+    """Drop stray shape-width lines ('100000') that older docx text
+    extracts left in stored resume_text without removing real content."""
+    return "\n".join(
+        line for line in raw_text.splitlines() if not _XML_ARTIFACT_LINE_RE.match(line)
+    ).strip()
+
+
 def _resume(session: Session) -> tuple[str, str]:
-    """(cleaned resume text, fingerprint) — same fingerprint the match
-    analysis stamps, so tailored outputs flag staleness identically."""
+    """(full resume text, cleaned fingerprint) — writer prompts need the
+    real contact info, employers, dates, and section headings intact
+    (clean_resume_text strips those for similarity scoring), while the
+    fingerprint stays aligned with match_analysis staleness."""
     profile = session.exec(select(UserProfile)).first()
-    cleaned = clean_resume_text(profile.resume_text) if profile else ""
-    return cleaned, fingerprint_resume_text(cleaned)
+    raw = _strip_extraction_noise(profile.resume_text or "") if profile else ""
+    cleaned = clean_resume_text(raw) if raw else ""
+    return raw, fingerprint_resume_text(cleaned)
 
 
 DEFAULT_RESUME_LENGTH = "2 pages"
@@ -287,6 +308,33 @@ def _sanitize_list(changes: Any, id_prefix: str) -> list[dict[str, str]]:
     return out
 
 
+def _measure_pages(
+    session: Session, markdown: str
+) -> int | None:
+    """Render markdown → .docx → .pdf to measure real page count when a
+    .docx master and LibreOffice are available, else None."""
+    from app.services import resume_docx, resume_pdf, resume_style
+
+    profile = session.exec(select(UserProfile)).first()
+    template = resume_docx.template_path(profile)
+    if (
+        template is None
+        or template.suffix.lower() != ".docx"
+        or not resume_pdf.libreoffice_available()
+    ):
+        return None
+    try:
+        ruleset = resume_style.ruleset_for(template)
+        docx_bytes = resume_docx.markdown_to_docx(
+            markdown, template, ruleset=ruleset
+        )
+        pdf_bytes = resume_pdf.docx_to_pdf(docx_bytes)
+        return resume_pdf.pdf_page_count(pdf_bytes)
+    except Exception as exc:
+        log.warning("Page-count verification skipped: %s", exc)
+        return None
+
+
 def _run_apply(
     session: Session,
     listing: JobListing,
@@ -306,6 +354,9 @@ def _run_apply(
     session.add(listing)
     session.commit()
 
+    length_limit = _length_limit(
+        session, "resume_length_limit", DEFAULT_RESUME_LENGTH
+    )
     markdown = chat(
         [
             {
@@ -324,9 +375,7 @@ def _run_apply(
                         session, MaterialKind.RESUME, listing=listing
                     )
                     or "(none yet — this is the first document)",
-                    length_limit=_length_limit(
-                        session, "resume_length_limit", DEFAULT_RESUME_LENGTH
-                    ),
+                    length_limit=length_limit,
                 ),
             },
         ],
@@ -340,16 +389,57 @@ def _run_apply(
 
     markdown = _ensure_contact_info(markdown, resume_text)
 
-    _set_status(
-        listing,
-        {
-            "status": "done",
-            "markdown": markdown,
-            "applied_changes": approved + approved_structural,
-            "resume_fingerprint": resume_fp,
-            "generated_at": _now(),
-        },
-    )
+    # Verify rendered page count against the target length limit when a
+    # .docx master and LibreOffice are available; if it overflows, run
+    # one targeted tightening pass so the finished resume fits.
+    from app.services.resume_pdf import parse_target_pages
+
+    target_pages = parse_target_pages(length_limit)
+    page_count = _measure_pages(session, markdown) if target_pages else None
+    if target_pages and page_count is not None and page_count > target_pages:
+        log.info(
+            "Tailored resume for listing %s rendered to %d pages (target %d); "
+            "running tightening pass",
+            listing.id,
+            page_count,
+            target_pages,
+        )
+        tightened = chat(
+            [
+                {
+                    "role": "system",
+                    "content": "You are an expert resume editor. Output only the tightened resume in Markdown.",
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"The tailored resume below rendered to {page_count} pages, "
+                        f"which exceeds the {length_limit} limit. Tighten phrasing "
+                        "and trim verbose bullets so it fits comfortably within "
+                        f"{target_pages} page(s) while keeping the exact name, "
+                        "contact info, section structure, employers, titles, dates, "
+                        "and key tailored points intact. Output ONLY the Markdown.\n\n"
+                        f"{markdown}"
+                    ),
+                },
+            ],
+            temperature=0.2,
+            timeout=300.0,
+        ).strip()
+        if tightened:
+            markdown = _ensure_contact_info(tightened, resume_text)
+            page_count = _measure_pages(session, markdown)
+
+    payload: dict[str, Any] = {
+        "status": "done",
+        "markdown": markdown,
+        "applied_changes": approved + approved_structural,
+        "resume_fingerprint": resume_fp,
+        "generated_at": _now(),
+    }
+    if page_count is not None:
+        payload["page_count"] = page_count
+    _set_status(listing, payload)
 
 
 # ─── Background entrypoints ──────────────────────────────────────────

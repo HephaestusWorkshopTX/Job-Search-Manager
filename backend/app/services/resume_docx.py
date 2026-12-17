@@ -521,7 +521,7 @@ def _hr_run_element(color: str, run_xml=None):
     )
 
 
-def _add_runs(para, text: str, rpr_xml, hr_run_xml=None) -> None:
+def _add_runs(para, text: str, rpr_xml, hr_run_xml=None, all_caps: bool = False) -> None:
     """Emit marked-up text as runs under para: **bold**, *italic*,
     {…}…{/} run-format attr spans, [text](url) hyperlinks, and {hr}
     rule shapes. Every generated run inherits the donor's direct
@@ -545,6 +545,8 @@ def _add_runs(para, text: str, rpr_xml, hr_run_xml=None) -> None:
                     )
                 except (ValueError, AttributeError):
                     pass
+        if all_caps:
+            run.font.all_caps = True
         if bold is not None:
             run.bold = bold
         if italic is not None:
@@ -1193,10 +1195,16 @@ def _sect_for_spec(donors: dict, spec: dict):
 
 
 def _carrier_para(tpl: Document, donors: dict, spec: dict) -> None:
-    """Empty paragraph carrying a sectPr — reproduces the template's
-    section-break carrier paragraphs ({pagebreak}, :::cols close)."""
+    """Empty hairline paragraph carrying a sectPr — reproduces the
+    template's section-break carrier paragraphs ({pagebreak}, :::cols
+    open/close) without injecting a full blank line of dead vertical
+    space."""
     style, _rpr = donors["body_donor"]
     para = tpl.add_paragraph(style=style or None)
+    _set_para_spacing(
+        para, {"before": "0", "after": "0", "line": "20", "lineRule": "exact"}
+    )
+    _set_para_mark(para, {"size": "1"})
     sect = _sect_for_spec(donors, spec)
     if sect is not None:
         para._p.get_or_add_pPr().append(sect)
@@ -1846,13 +1854,25 @@ def markdown_to_docx(
     table_spec = ruleset.roles.get("table") if ruleset is not None else None
     header_idx = 0
     pending_cols: dict | None = None
+    has_content = False
+    last_was_sect_break = False
+    saw_cols_close = False
     for kind, text, props in blocks:
         if kind == "table":
             _add_table(tpl, props.get("rows", []), table_spec)
+            has_content = True
+            last_was_sect_break = False
             continue
         if kind == "cols_open":
             m = _COLS_OPEN_RE.match(text.strip())
             if m:
+                # OOXML sectPr terminates the section ending at its
+                # carrier paragraph. Close the preceding 1-column
+                # section before entering columns so header/summary
+                # content is not pulled into the multi-column layout.
+                if has_content and not last_was_sect_break:
+                    _carrier_para(tpl, donors, {"type": "continuous", "cols": 1})
+                    last_was_sect_break = True
                 pending_cols = {
                     "cols": int(m.group(1)),
                     "space": m.group(2),
@@ -1862,9 +1882,12 @@ def markdown_to_docx(
             if pending_cols is not None:
                 _carrier_para(tpl, donors, {"type": "continuous", **pending_cols})
                 pending_cols = None
+                last_was_sect_break = True
+                saw_cols_close = True
             continue
         if kind == "pagebreak":
             _carrier_para(tpl, donors, {"type": "nextPage"})
+            last_was_sect_break = True
             continue
         # Title (# line) and header (pre-section plain lines) share the
         # positional header donors — '# Name' consumes donor[0] just
@@ -1906,7 +1929,17 @@ def markdown_to_docx(
             _set_para_ind(para, ind)
         if props.get("mark"):
             _set_para_mark(para, props["mark"])
-        _add_runs(para, text, rpr, donors.get("hr_run_xml"))
+        if props.get("keep_next"):
+            para.paragraph_format.keep_with_next = True
+        _add_runs(
+            para,
+            text,
+            rpr,
+            donors.get("hr_run_xml"),
+            all_caps=bool(props.get("all_caps")),
+        )
+        has_content = True
+        last_was_sect_break = False
 
     if pending_cols is not None:
         # Unclosed :::cols fence — close it so the section break still
@@ -1914,7 +1947,87 @@ def markdown_to_docx(
         _carrier_para(
             tpl, donors, {"type": "continuous", **pending_cols}
         )
+        saw_cols_close = True
+
+    if saw_cols_close:
+        # Ensure the trailing document section resumes continuously in
+        # 1 column on the same page after a multi-column region.
+        body_sect = body.find(qn("w:sectPr"))
+        if body_sect is not None:
+            _set_sect_type(body_sect, "continuous")
+            _set_sect_cols(body_sect, 1, None)
 
     buf = io.BytesIO()
     tpl.save(buf)
     return buf.getvalue()
+
+
+# Gentle, proportional compaction levels used when a tailored DOCX
+# slightly overflows its target page count (e.g. 1-6 lines onto page 3).
+# Never shrinks font sizes or alters column layout; only tightens
+# vertical gaps and top/bottom page margins within readable bounds.
+_COMPACT_LEVELS = (
+    # (gap_scale, line_scale, min_margin_twips, margin_scale)
+    (0.75, 0.96, 648, 0.90),  # level 1: gentle vertical gap + 0.45" min margin
+    (0.55, 0.92, 576, 0.80),  # level 2: firmer vertical gap + 0.40" min margin
+)
+
+
+def compact_docx_vertical(docx_bytes: bytes, level: int = 1) -> bytes:
+    """Return a copy of docx_bytes with gently tightened vertical spacing
+    and top/bottom margins to pull minor page-count overflows back within
+    the target page limit without altering font sizes or columns."""
+    idx = max(0, min(level - 1, len(_COMPACT_LEVELS) - 1))
+    gap_scale, line_scale, min_margin, margin_scale = _COMPACT_LEVELS[idx]
+
+    doc = Document(io.BytesIO(docx_bytes))
+    for para in doc.paragraphs:
+        p_pr = para._p.pPr
+        if p_pr is None:
+            continue
+        sp = p_pr.find(qn("w:spacing"))
+        if sp is None:
+            continue
+        for attr in ("before", "after"):
+            raw = sp.get(qn(f"w:{attr}"))
+            if raw is None:
+                continue
+            try:
+                val = int(raw)
+                if val > 0:
+                    sp.set(qn(f"w:{attr}"), str(max(0, int(round(val * gap_scale)))))
+            except ValueError:
+                pass
+        line_raw = sp.get(qn("w:line"))
+        rule = sp.get(qn("w:lineRule")) or "auto"
+        if line_raw is not None and rule == "auto":
+            try:
+                lv = int(line_raw)
+                if lv > 200:
+                    sp.set(qn("w:line"), str(max(200, int(round(lv * line_scale)))))
+            except ValueError:
+                pass
+
+    # Tighten top/bottom margins gently across all sectPr elements
+    # (paragraph carriers + body sectPr) so pagination stays consistent.
+    for sect in doc.element.body.iter(qn("w:sectPr")):
+        pg_mar = sect.find(qn("w:pgMar"))
+        if pg_mar is None:
+            continue
+        for edge in ("top", "bottom"):
+            raw = pg_mar.get(qn(f"w:{edge}"))
+            if raw is None:
+                continue
+            try:
+                val = int(raw)
+                if val > min_margin:
+                    pg_mar.set(
+                        qn(f"w:{edge}"),
+                        str(max(min_margin, int(round(val * margin_scale)))),
+                    )
+            except ValueError:
+                pass
+
+    out = io.BytesIO()
+    doc.save(out)
+    return out.getvalue()

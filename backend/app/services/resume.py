@@ -266,6 +266,13 @@ _SCRIPT_STYLE_RE = re.compile(
 )
 
 
+_DOCX_NON_TEXT_RE = re.compile(
+    r"<(?:w:drawing|mc:Fallback|w:pict|wp:extent|wp14:sizeRelH)[^>]*>.*?"
+    r"</(?:w:drawing|mc:Fallback|w:pict|wp:extent|wp14:sizeRelH)>",
+    re.S,
+)
+
+
 def _docx_text(data: bytes) -> str:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -276,6 +283,10 @@ def _docx_text(data: bytes) -> str:
             xml = archive.read("word/document.xml").decode("utf-8", errors="replace")
         except KeyError:
             raise ValueError(_office_kind(archive)) from None
+    # Strip drawing/shape elements before dropping tags so numeric XML
+    # attributes/text (e.g. <wp14:pctWidth>100000</wp14:pctWidth>) do not
+    # leak into extracted resume text.
+    xml = _DOCX_NON_TEXT_RE.sub("", xml)
     # Paragraph boundaries → newlines, then drop all markup.
     xml = xml.replace("</w:p>", "\n").replace("<w:br/>", "\n")
     return unescape(re.sub(r"<[^>]+>", "", xml))
