@@ -739,6 +739,18 @@ def _resume_target_pages(profile: UserProfile | None) -> int | None:
     return parse_target_pages(limit)
 
 
+def _export_resume_markdown(markdown_text: str, profile: UserProfile | None) -> str:
+    """Restore any dropped source contact/link lines before export so
+    already-generated and newly-generated tailored resumes both keep the
+    profile's full contact header."""
+    raw = (profile.resume_text if profile else "") or ""
+    if not raw.strip():
+        return markdown_text
+    from app.services.ai.tailor import _ensure_contact_info
+
+    return _ensure_contact_info(markdown_text, raw)
+
+
 @router.get("/{listing_id}/resume.pdf")
 def listing_resume_pdf(
     listing_id: int, session: Session = Depends(get_session)
@@ -761,6 +773,7 @@ def listing_resume_pdf(
     from app.services import resume_docx, resume_pdf, resume_style
 
     profile = session.exec(select(UserProfile)).first()
+    markdown_text = _export_resume_markdown(markdown_text, profile)
     template = resume_docx.template_path(profile)
     pdf_bytes: bytes | None = None
     if template is not None and template.suffix.lower() == ".docx":
@@ -813,6 +826,7 @@ def listing_resume_docx(
     from app.services import resume_docx, resume_pdf
 
     profile = session.exec(select(UserProfile)).first()
+    markdown_text = _export_resume_markdown(markdown_text, profile)
     template = resume_docx.template_path(profile)
     if template is None:
         raise HTTPException(

@@ -41,18 +41,47 @@ class TestContactBlock:
 
 
 class TestEnsureContactInfo:
-    def test_reinserts_dropped_contact(self) -> None:
+    def test_reinserts_dropped_contact_after_tagline(self) -> None:
         md = "Alex Rivera\nBiomedical Engineer • Specialist\n\nSUMMARY\nText."
         out = _ensure_contact_info(md, RESUME)
         lines = out.split("\n")
-        assert "alex.rivera@example.com" in lines[1]
-        assert "Denver Metro Area" in lines[2]
-        # Tagline preserved after a blank separator.
-        assert lines[3] == ""
-        assert "Biomedical Engineer • Specialist" in lines[4]
+        assert lines[0] == "Alex Rivera"
+        assert "Biomedical Engineer • Specialist" in lines[1]
+        assert "alex.rivera@example.com" in lines[2]
+        assert "Denver Metro Area" in lines[3]
+
+    def test_deduplicates_bare_location_and_restores_links(self) -> None:
+        src = (
+            "Alex Rivera\n"
+            "Biomedical Engineer | Software Engineer\n"
+            "(555) 014-8920 | alex@example.com | Denver Metro Area\n"
+            "linkedin.com/in/alexrivera | portfolio.example/alex | github.com/ExampleOrg\n"
+            "PROFESSIONAL SUMMARY\n"
+            "Summary body.\n"
+        )
+        md = (
+            "# Alex Rivera\n"
+            "**Biomedical Engineer • Software Engineer**\n"
+            "Denver Metro Area\n\n"
+            "### Professional Summary\n"
+            "Summary body.\n"
+        )
+        out = _ensure_contact_info(md, src)
+        lines = out.splitlines()
+        assert lines[0] == "# Alex Rivera"
+        assert lines[1] == "**Biomedical Engineer • Software Engineer**"
+        assert "alex@example.com" in lines[2]
+        assert "github.com/ExampleOrg" in lines[3]
+        # Bare duplicate location line must not remain separately.
+        assert [l for l in lines[:6] if l.strip() == "Denver Metro Area"] == []
 
     def test_keeps_existing_contact(self) -> None:
-        md = "Jane Doe\njane@x.com | 555-123-4567\n\nSUMMARY\nText."
+        md = (
+            "Alex Rivera\n"
+            "alex.rivera@example.com | 555-014-8920\n"
+            "Denver Metro Area\n\n"
+            "SUMMARY\nText."
+        )
         assert _ensure_contact_info(md, RESUME) == md
 
     def test_no_source_contact_leaves_output(self) -> None:

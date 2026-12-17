@@ -87,23 +87,119 @@ def _contact_block(resume_text: str) -> list[str]:
     return []
 
 
-def _ensure_contact_info(markdown: str, resume_text: str) -> str:
-    """Reinsert the source resume's contact block when the LLM dropped it.
+def _header_bounds(lines: list[str]) -> int:
+    """Index of the first section heading or horizontal rule in Markdown."""
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if (
+            s.startswith("##")
+            or re.match(r"^ {0,3}([-*_])(\s*\1){2,}\s*$", line)
+            or _SECTION_RE.match(s)
+        ):
+            return i
+    return min(len(lines), 6)
 
-    Models reliably keep the name but often lose the phone/email/links
-    line. If the output has neither an email nor a phone number, splice
-    the header's contact line in right after the name.
+
+def _strip_md_emphasis(line: str) -> str:
+    return re.sub(r"[*_`#]", "", line).strip()
+
+
+def _is_tagline_line(line: str) -> bool:
+    """Short non-contact, non-location title/tagline line (e.g.
+    'Role A | Role B | Role C' or 'Role A • Role B')."""
+    plain = _strip_md_emphasis(line)
+    if not plain or len(plain) > 120:
+        return False
+    if _CONTACT_LINE_RE.search(plain) or _LINK_LINE_RE.search(plain):
+        return False
+    # Prose sentences (summary paragraphs) end with periods or are long.
+    if plain.endswith(".") and len(plain) > 60:
+        return False
+    return True
+
+
+def _ensure_contact_info(markdown: str, resume_text: str) -> str:
+    """Reinsert missing source contact/link lines in the resume header.
+
+    Models reliably keep the name and tagline but often drop phone,
+    email, or portfolio/profile links — or leave only a bare location
+    line. Preserves the Name → Tagline → Contact → Links positional
+    order so template header styles map to the right lines, and drops
+    any standalone location line already contained in the restored
+    contact block.
     """
-    if _EMAIL_OR_PHONE_RE.search(markdown):
-        return markdown
     contact = _contact_block(resume_text)
     if not contact:
         return markdown
-    parts = markdown.split("\n", 1)
-    rest = f"\n{parts[1]}" if len(parts) > 1 else ""
-    # Blank line after the spliced block so Markdown keeps the header
-    # together and separates it from the tagline/summary that follows.
-    return parts[0] + "\n" + "\n".join(contact) + "\n" + rest
+
+    lines = markdown.splitlines()
+    if not lines:
+        return markdown
+    head_end = _header_bounds(lines)
+    header_slice = lines[:head_end]
+    header_text = "\n".join(header_slice)
+
+    # Determine which contact lines are missing from the Markdown header.
+    missing: list[str] = []
+    has_email_or_phone = bool(_EMAIL_OR_PHONE_RE.search(header_text))
+    for cline in contact:
+        if _CONTACT_LINE_RE.search(cline):
+            if not has_email_or_phone:
+                missing.append(cline)
+        elif _LINK_LINE_RE.search(cline):
+            # Restore link line if none of its URL/domain tokens appear.
+            tokens = _LINK_LINE_RE.findall(cline)
+            if not any(tok.lower() in header_text.lower() for tok in tokens):
+                missing.append(cline)
+        else:
+            # Location line — restore only if not already present.
+            if cline.lower() not in header_text.lower():
+                missing.append(cline)
+
+    if not missing:
+        return markdown
+
+    missing_joined = " ".join(missing).lower()
+    # Find where to splice inside header_slice: after name (first non-empty
+    # line) and any tagline line that matches the source header's tagline.
+    new_header: list[str] = []
+    inserted = False
+    name_seen = False
+    src_header = _header_lines(resume_text)
+    src_has_tagline = len(src_header) >= 2 and not _CONTACT_LINE_RE.search(
+        src_header[1]
+    )
+
+    for idx, raw in enumerate(header_slice):
+        s = raw.strip()
+        if not s:
+            if not inserted and name_seen:
+                new_header.extend(missing)
+                inserted = True
+            new_header.append(raw)
+            continue
+        if not name_seen:
+            new_header.append(raw)
+            name_seen = True
+            continue
+        plain = _strip_md_emphasis(s)
+        # Drop bare location line if the restored contact lines already include it.
+        if plain and plain.lower() in missing_joined and not _CONTACT_LINE_RE.search(plain):
+            continue
+        if not inserted and src_has_tagline and _is_tagline_line(s):
+            new_header.append(raw)
+            new_header.extend(missing)
+            inserted = True
+            continue
+        if not inserted:
+            new_header.extend(missing)
+            inserted = True
+        new_header.append(raw)
+
+    if not inserted:
+        new_header.extend(missing)
+
+    return "\n".join(new_header + lines[head_end:])
 
 
 # ─── Shared inputs ───────────────────────────────────────────────────

@@ -619,6 +619,11 @@ def extract_ruleset(template_path: Path, doc: Document | None = None) -> Ruleset
 _TABLE_SEP_RE = re.compile(r"^\s*\|?[\s:|-]+\|?\s*$")
 _MD_HR_RE = re.compile(r"^ {0,3}([-*_])(\s*\1){2,}\s*$")
 _COLS_BARGE_RE = re.compile(r"^[^|]{1,40}(\|[^|]{1,40}){2,}$")
+_CONTACT_LIKE_RE = re.compile(
+    r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}|https?://|linkedin\.com|github\.com|"
+    r"[\w-]+\.(?:com|ee|io|dev|me|org)/\S+",
+    re.I,
+)
 
 
 def _is_table_sep(line: str) -> bool:
@@ -639,6 +644,9 @@ def _md_blocks_with_extras(md_text: str):
     lines = md_text.splitlines()
     i = 0
     pending: list[str] = []
+    seen_section = False
+    seen_header_content = False
+    past_header = False
 
     def flush():
         nonlocal pending
@@ -649,6 +657,14 @@ def _md_blocks_with_extras(md_text: str):
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
+        if not stripped:
+            if seen_header_content:
+                past_header = True
+        else:
+            seen_header_content = True
+        if re.match(r"^#{2,6}\s", stripped):
+            seen_section = True
+            past_header = True
         # Markdown table: header row, separator, body rows.
         if (
             stripped.startswith("|")
@@ -663,20 +679,28 @@ def _md_blocks_with_extras(md_text: str):
                 i += 1
             yield ("table", "", {"rows": _table_rows(rows)})
             continue
-        # '---'/'***'/'___' horizontal rules → {hr} token line.
+        # '---'/'***'/'___' horizontal rules → marked as md_hr so the
+        # ruleset path can drop decorative LLM dividers when the master
+        # already supplies section-heading rules automatically.
         if _MD_HR_RE.match(line) and not stripped.startswith(("- ", "* ")):
             yield from flush()
-            yield ("body", "{hr}", {})
+            yield ("body", "{hr}", {"md_hr": True})
             i += 1
             continue
         # Pipe-separated short segments → traits-style column region.
+        # Never treat header taglines or contact/link lines as columns:
+        # require no contact/URL signals, and inside the top header block
+        # require >=4 segments (a 3-role tagline like "Role A | Role B | Role C"
+        # stays a single header line).
         if (
             "|" in stripped
             and not stripped.startswith(("#", "-", "*", "|", ":::"))
+            and not _CONTACT_LIKE_RE.search(stripped)
             and _COLS_BARGE_RE.match(stripped)
         ):
             segs = [s.strip() for s in stripped.split("|") if s.strip()]
-            if len(segs) >= 3 and all(len(s) <= 40 for s in segs):
+            min_segs = 3 if (seen_section or past_header) else 4
+            if len(segs) >= min_segs and all(len(s) <= 40 for s in segs):
                 yield from flush()
                 yield ("cols_open", ":::cols", {})
                 for seg in segs:
@@ -694,10 +718,6 @@ def _md_blocks_with_extras(md_text: str):
 _BOLD_LINE_RE = re.compile(r"^\*\*.+\*\*\s*$")
 _ITALIC_LINE_RE = re.compile(r"^\*[^*\n]+\*\s*$")
 _SKILLS_ITEM_RE = re.compile(r"^\*\*(.+?):\*\*\s*(.*)$", re.S)
-_CONTACT_LIKE_RE = re.compile(
-    r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}|https?://|linkedin\.com|github\.com",
-    re.I,
-)
 
 
 def _is_bold_only(text: str) -> bool:
@@ -856,6 +876,12 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
         else:
             # body
             if _HR_TOKEN_RE.match(text.strip()) or text.strip() == "{hr}":
+                # When the master template already places rules under
+                # section headings automatically, skip decorative
+                # Markdown '---' dividers emitted by LLMs between
+                # non-heading blocks (e.g. summary and trait columns).
+                if props.get("md_hr") and ruleset.section_rule:
+                    continue
                 role = "hr"
                 color = ruleset.hr_color
                 emit_text = "{hr" + (f",c={color}" if color else "") + "}"

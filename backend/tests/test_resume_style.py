@@ -312,3 +312,27 @@ class TestLayoutRegressionClasses:
         exp = next(para for para in out.paragraphs if para.text.strip() == "Experience")
         assert exp.runs[0]._r.rPr is not None
         assert exp.runs[0]._r.rPr.find(qn("w:caps")) is not None
+
+    def test_pipe_contact_and_link_lines_never_become_columns(self, ruleset) -> None:
+        md = (
+            "# Alex Rivera\n"
+            "Biomedical Engineer | Data Scientist | Software Engineer\n"
+            "(555) 014-8920 | alex@example.com | Denver Metro Area\n"
+            "linkedin.com/in/alexrivera | portfolio.example/alex | github.com/ExampleOrg\n\n"
+            "### Professional Summary\n"
+            "Experienced systems engineer.\n\n"
+            "---\n\n"
+            "Trait A | Trait B | Trait C | Trait D\n"
+        )
+        blocks = styled_blocks(md, ruleset)
+        # Contact/link/tagline lines must NOT be wrapped in cols_open/cols_close
+        cols_opens = [i for i, b in enumerate(blocks) if b[0] == "cols_open"]
+        assert len(cols_opens) == 1
+        assert blocks[cols_opens[0] + 1][1] == "Trait A"
+        # Header lines stay intact as name + contact roles
+        header_texts = [t for _k, t, p in blocks if p.get("role") in ("name", "contact", "body")][:4]
+        assert any("alex@example.com" in t for t in header_texts)
+        assert any("github.com/ExampleOrg" in t for t in header_texts)
+        # Stray decorative '---' between summary and traits is dropped
+        hr_blocks = [i for i, b in enumerate(blocks) if b[2].get("role") == "hr"]
+        assert len(hr_blocks) == 1  # only the heading's automatic rule
