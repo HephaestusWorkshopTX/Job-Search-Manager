@@ -26,8 +26,12 @@ Rules:
 - Truthful: reorder, reword, and emphasize existing experience only —
   never invent skills, employers, titles, dates, metrics, or credentials.
 - Keep my real name and contact info from the resume header unchanged —
-  the phone, email, links, and location lines must appear verbatim
-  directly under my name.
+  keep a concise professional tagline directly under my name (the
+  tagline IS fair game to tailor to the target role), followed verbatim
+  by the phone, email, links, and location lines.
+- If my resume includes a short multi-column traits/competencies strip
+  under the summary, keep it as a plain pipe-separated line (`Trait A |
+  Trait B | ...`) with no leading label so it renders in columns.
 - Keep every employer, organization, university/institution name,
   city/state location, and employment/education date range verbatim from
   my resume — never omit dates, locations, employers, or schools when

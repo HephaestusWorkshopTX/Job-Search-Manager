@@ -45,6 +45,7 @@ class TestExtractors:
     def test_extracts_all_header_elements(self) -> None:
         hdr = extract_header_elements(SOURCE_RESUME)
         assert hdr.name == "Alex Rivera"
+        assert hdr.tagline == "Biomedical Engineer | Systems Engineer"
         assert hdr.emails == ["alex.rivera@example.com"]
         assert hdr.phones == ["(555) 014-8920"]
         assert set(hdr.links) == {
@@ -92,6 +93,22 @@ class TestHeaderPreservation:
         assert rep.ok is False
         header_fields = {m.field for m in rep.missing if m.scope == "header"}
         assert {"email", "phone", "link", "location"} <= header_fields
+
+    def test_tailored_tagline_passes_but_dropped_tagline_fails(self) -> None:
+        tailored_tag = SOURCE_RESUME.replace(
+            "Biomedical Engineer | Systems Engineer",
+            "Clinical Project Manager | Systems Engineer",
+        )
+        assert check_structural_preservation(SOURCE_RESUME, tailored_tag).ok is True
+
+        dropped_tag = SOURCE_RESUME.replace(
+            "Biomedical Engineer | Systems Engineer\n", ""
+        )
+        rep = check_structural_preservation(SOURCE_RESUME, dropped_tag)
+        assert rep.ok is False
+        assert any(
+            m.scope == "header" and m.field == "tagline" for m in rep.missing
+        )
 
 
 class TestEntryPreservation:

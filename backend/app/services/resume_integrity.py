@@ -101,6 +101,7 @@ class DateSpan:
 @dataclass
 class HeaderElements:
     name: str = ""
+    tagline: str = ""
     emails: list[str] = field(default_factory=list)
     phones: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
@@ -318,8 +319,27 @@ def extract_header_elements(text: str) -> HeaderElements:
     # Extract locations from header lines after the name.
     loc_text = "\n".join(_strip_md(l) for l in header_lines[1:])
     locations = _extract_locations(loc_text)
+    # Tagline: a concise non-contact, non-link, non-location headline
+    # line in the header (e.g. 'Role A | Role B | Role C'). Fair game
+    # for tailoring, so we verify presence rather than verbatim text.
+    tagline = ""
+    for raw_line in header_lines[1:]:
+        p = _strip_md(raw_line)
+        if not p or len(p) > 120:
+            continue
+        if (
+            _EMAIL_RE.search(p)
+            or _PHONE_RE.search(p)
+            or _extract_links(raw_line)
+            or _is_location_segment(p)
+            or (p.endswith(".") and len(p) > 60)
+        ):
+            continue
+        tagline = p
+        break
     return HeaderElements(
         name=name,
+        tagline=tagline,
         emails=emails,
         phones=phones,
         links=links,
@@ -516,6 +536,11 @@ def check_structural_preservation(
 
     if src_h.name and _token_recall(src_h.name, dst_header_tokens) < 0.6:
         missing.append(MissingElement("header", "header", "name", src_h.name))
+
+    # Tagline is fair game for tailoring — require that a tagline line
+    # still exists when the source header had one, not exact text match.
+    if src_h.tagline and not dst_h.tagline:
+        missing.append(MissingElement("header", "header", "tagline", src_h.tagline))
 
     dst_emails = set(dst_h.emails)
     for email in src_h.emails:

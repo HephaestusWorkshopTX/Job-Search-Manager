@@ -618,7 +618,11 @@ def extract_ruleset(template_path: Path, doc: Document | None = None) -> Ruleset
 
 _TABLE_SEP_RE = re.compile(r"^\s*\|?[\s:|-]+\|?\s*$")
 _MD_HR_RE = re.compile(r"^ {0,3}([-*_])(\s*\1){2,}\s*$")
-_COLS_BARGE_RE = re.compile(r"^[^|]{1,40}(\|[^|]{1,40}){2,}$")
+_COLS_BARGE_RE = re.compile(r"^[^|]{1,50}(\|[^|]{1,50}){2,}$")
+_INLINE_LABEL_PREFIX_RE = re.compile(
+    r"^(?:\*{1,2}[^*\n]{2,35}:?\*{1,2}:?|[A-Za-z][A-Za-z &/-]{2,30}:)\s+"
+)
+_BULLET_LINE_START_RE = re.compile(r"^[-*•]\s+")
 _CONTACT_LIKE_RE = re.compile(
     r"@|\(\d{3}\)|\d{3}[-. ]\d{3}[-. ]\d{4}|https?://|linkedin\.com|github\.com|"
     r"[\w-]+\.(?:com|ee|io|dev|me|org)/\S+",
@@ -716,20 +720,26 @@ def _md_blocks_with_extras(md_text: str):
             yield ("body", "{hr}", {"md_hr": True})
             i += 1
             continue
-        # Pipe-separated short segments → traits-style column region.
-        # Never treat header taglines or contact/link lines as columns:
-        # require no contact/URL signals, and inside the top header block
-        # require >=4 segments (a 3-role tagline like "Role A | Role B | Role C"
-        # stays a single header line).
+        # Pipe- or bullet-separated short segments → traits-style column
+        # region. Accepts optional leading label like '*Core Competencies:*'
+        # while ignoring real list bullets ('* item'), contact/URL lines,
+        # dated entries, and 3-role header taglines.
         if (
-            "|" in stripped
-            and not stripped.startswith(("#", "-", "*", "|", ":::"))
+            ("|" in stripped or "•" in stripped)
+            and not stripped.startswith(("#", "|", ":::"))
+            and not _BULLET_LINE_START_RE.match(stripped)
             and not _CONTACT_LIKE_RE.search(stripped)
-            and _COLS_BARGE_RE.match(stripped)
+            and not _DATE_YEAR_RE.search(stripped)
         ):
-            segs = [s.strip() for s in stripped.split("|") if s.strip()]
-            min_segs = 3 if (seen_section or past_header) else 4
-            if len(segs) >= min_segs and all(len(s) <= 40 for s in segs):
+            sep = "|" if "|" in stripped else "•"
+            body_part = _INLINE_LABEL_PREFIX_RE.sub("", stripped)
+            segs = [s.strip(" *") for s in body_part.split(sep) if s.strip(" *")]
+            min_segs = (3 if sep == "|" else 4) if (seen_section or past_header) else 4
+            if (
+                len(segs) >= min_segs
+                and all(len(s) <= 50 for s in segs)
+                and (sep != "|" or _COLS_BARGE_RE.match(body_part))
+            ):
                 yield from flush()
                 yield ("cols_open", ":::cols", {})
                 for seg in segs:
@@ -865,6 +875,17 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                 role = "name"
                 name_seen = True
             elif contact_idx < len(ruleset.contact) and len(plain) <= 120:
+                # If a header omitted its tagline and jumped straight to
+                # phone/email/links, advance past slot 0 (typically the
+                # bold tagline spec) so contact lines get contact styling.
+                if (
+                    contact_idx == 0
+                    and len(ruleset.contact) >= 2
+                    and _CONTACT_LIKE_RE.search(plain)
+                    and ruleset.contact[0].bold
+                    and not ruleset.contact[1].bold
+                ):
+                    contact_idx = 1
                 role = "contact"
                 emit_props["contact_i"] = contact_idx
                 contact_idx += 1

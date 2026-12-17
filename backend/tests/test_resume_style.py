@@ -436,3 +436,25 @@ class TestLayoutRegressionClasses:
         blocks = styled_blocks(md, ruleset)
         sections = [t for k, t, p in blocks if k == "heading" and p.get("role") == "section"]
         assert sections == ["COMMUNITY & PUBLIC SERVICE", "EDUCATION", "SKILLS"]
+
+    def test_label_prefixed_and_bullet_separated_traits_become_columns(
+        self, ruleset
+    ) -> None:
+        md = (
+            "# Alex Rivera\n"
+            "alex@example.com\n\n"
+            "**PROFESSIONAL SUMMARY**\n"
+            "Systems engineer.\n\n"
+            "*Core Competencies:* Adaptive Innovation | Servant Leadership | "
+            "Systems Mindset | Regulatory Compliance | Technical Mentorship\n\n"
+            "**PROFESSIONAL EXPERIENCE**\n"
+            "- Delivered projects\n"
+        )
+        blocks = styled_blocks(md, ruleset)
+        cols_opens = [i for i, b in enumerate(blocks) if b[0] == "cols_open"]
+        assert len(cols_opens) == 1
+        col_items = [
+            t for _k, t, p in blocks if p.get("role") == "col_item"
+        ]
+        assert col_items[0] == "Adaptive Innovation"
+        assert len(col_items) == 5
