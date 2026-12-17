@@ -194,6 +194,8 @@ export const api = {
     }),
   listingResumePdfUrl: (id: number) => `/api/listings/${id}/resume.pdf`,
   listingResumeDocxUrl: (id: number) => `/api/listings/${id}/resume.docx`,
+  listingCoverLetterPdfUrl: (id: number) => `/api/listings/${id}/cover-letter.pdf`,
+  listingCoverLetterDocxUrl: (id: number) => `/api/listings/${id}/cover-letter.docx`,
   updateListingResume: (id: number, markdown: string) =>
     request<JobListing>(`/listings/${id}/resume`, {
       method: 'PUT',

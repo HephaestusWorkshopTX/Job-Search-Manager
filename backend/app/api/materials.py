@@ -25,19 +25,28 @@ router = APIRouter(prefix="/materials", tags=["materials"])
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 _RESUME_NAME_TOKENS = ("resume", "cv", "curriculum", "vitae")
+_SALUTATION_RE = re.compile(
+    r"^(?:dear\b|to whom it may concern\b|hello\s+.+team\b)", re.IGNORECASE
+)
+_CLOSING_RE = re.compile(
+    r"^(?:sincerely|all the best|best regards|warm regards|respectfully|kind regards)[,.!]?$",
+    re.IGNORECASE,
+)
 
 
 def _detect_material_kind(filename: str, text: str) -> MaterialKind:
     """Classify an uploaded document: filename keywords first, then a
-    content sniff — cover letters open with a 'Dear …' salutation;
-    anything ambiguous defaults to resume."""
+    content sniff across the opening/closing lines — cover letters carry
+    a 'Dear …' salutation (even below a letterhead) or standard closing."""
     name = filename.lower()
     if "cover" in name:
         return MaterialKind.COVER_LETTER
     if any(token in name for token in _RESUME_NAME_TOKENS):
         return MaterialKind.RESUME
-    first_line = next((l.strip() for l in text.splitlines() if l.strip()), "")
-    if re.match(r"dear\b", first_line, re.IGNORECASE):
+    non_empty = [l.strip() for l in text.splitlines() if l.strip()]
+    if any(_SALUTATION_RE.match(line) for line in non_empty[:15]):
+        return MaterialKind.COVER_LETTER
+    if any(_CLOSING_RE.match(line) for line in non_empty[-6:]):
         return MaterialKind.COVER_LETTER
     return MaterialKind.RESUME
 

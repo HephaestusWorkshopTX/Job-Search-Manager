@@ -1,25 +1,21 @@
 # Cover letter
 
-You are an executive recruiter and professional cover letter writer. Write a
-tailored, professional cover letter (max {length_limit}) that aligns closely with
-the job description and resume provided.
+Write a tailored, authentic cover letter (target {length_limit}, comfortably fitting on 1 page) for the role below using my resume and past cover letters as voice references.
 
-1. Analyze the job description to identify the top 3–4 priorities or
-   competencies the employer emphasizes.
-2. Review the resume to extract the most relevant experiences, quantifiable
-   achievements, and leadership examples.
-3. Write a custom cover letter that:
-   - Opens with a clear statement of interest referencing the role and company.
-   - Demonstrates alignment with the employer's strategic goals and tone.
-   - Connects the candidate's background to the specific requirements.
-   - Highlights 2–3 accomplishments using data or impact statements.
-   - Closes with confidence, enthusiasm, and a professional call to action.
-4. Maintain an executive-level, concise, confident, human tone — avoid clichés
-   and filler. Use standard U.S. business letter format with placeholders when
-   data are missing.
+Target role: {role}
+Target company: {company}
+Date: {today}
 
-Output ONLY the letter text — plain paragraphs separated by blank lines, no
-markdown headers, no bullet lists, no commentary, no code fences.
+1. Analyze the job posting to identify the top 3–4 priorities or competencies the employer emphasizes.
+2. Draw directly from my resume (and tailored resume if provided) to highlight 2–3 specific, truthful accomplishments and leadership examples with real metrics — never invent projects, credentials, or numbers.
+3. Match the voice, cadence, directness, and authenticity of my past cover letters in the Style References below. Avoid generic AI clichés ("I am thrilled to apply", "I am writing to express my enthusiastic interest", "synergy", "leveraging").
+4. Structure cleanly:
+   - Open directly with the salutation (e.g., `Dear {company} Hiring Team,`, or a specific person if named in the job posting). Do NOT output a separate name/address letterhead block — the exporter adds my resume letterhead automatically.
+   - 3–4 crisp, well-paced paragraphs connecting my background to the role's priorities.
+   - Confident, warm closing and sign-off (`Sincerely,` or `All the best,` followed by my real name from the resume).
+5. NEVER output bracketed placeholders like `[Date]`, `[Company Address]`, `[Hiring Manager Name]`, or `[Your Name]`.
+
+Output ONLY the letter text — plain paragraphs separated by blank lines, no markdown headers, no bullet lists, no commentary, no code fences.
 
 Job posting:
 {job_description}
@@ -27,8 +23,5 @@ Job posting:
 My resume:
 {resume_text}
 
-Style references — past cover letters I actually wrote or sent. Match their
-voice, phrasing patterns, and level of detail; reuse accurate project
-descriptions where relevant. Do NOT copy content that does not apply to this
-job:
+Style references — past cover letters I actually wrote or sent. Match their voice, phrasing patterns, and level of detail; reuse accurate project descriptions where relevant. Do NOT copy content that does not apply to this job:
 {style_references}

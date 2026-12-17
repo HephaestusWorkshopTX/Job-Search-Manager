@@ -62,21 +62,36 @@ def _run(session: Session, listing: JobListing) -> None:
     session.add(listing)
     session.commit()
 
+    style_text, ref_names = material_refs.style_references_with_names(
+        session, MaterialKind.COVER_LETTER, listing=listing
+    )
+    # Prefer the listing's tailored resume text if already generated so
+    # the cover letter aligns with the tailored framing; keep full master
+    # resume text alongside if needed.
+    tailored = listing.tailored_resume or {}
+    effective_resume = (
+        tailored.get("markdown")
+        if tailored.get("status") == "done" and tailored.get("markdown")
+        else resume_text
+    )
+    today = datetime.now(timezone.utc).strftime("%B %d, %Y").replace(" 0", " ")
+
     letter = chat(
         [
             {
                 "role": "system",
-                "content": "You are an expert cover letter writer. Output only the letter.",
+                "content": "You are an expert cover letter writer matching the candidate's authentic voice. Output only the letter.",
             },
             {
                 "role": "user",
                 "content": render_prompt(
                     "cover-letter",
+                    role=listing.title or "the open role",
+                    company=listing.company or "your team",
+                    today=today,
                     job_description=description[:_MAX_DESC_CHARS],
-                    resume_text=resume_text[:_MAX_RESUME_CHARS],
-                    style_references=material_refs.style_references(
-                        session, MaterialKind.COVER_LETTER, listing=listing
-                    )
+                    resume_text=effective_resume[:_MAX_RESUME_CHARS],
+                    style_references=style_text
                     or "(none yet — this is the first document)",
                     length_limit=_length_limit(
                         session,
@@ -100,6 +115,8 @@ def _run(session: Session, listing: JobListing) -> None:
             "status": "done",
             "markdown": letter,
             "resume_fingerprint": resume_fp,
+            "references": ref_names,
+            "word_count": len(letter.split()),
             "generated_at": _now(),
         },
     )

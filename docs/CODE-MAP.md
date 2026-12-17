@@ -18,7 +18,7 @@
 | Profile API | `api/profile.py` | `get/upsert_profile`, `add/remove_missing_skill`, `add/remove_confirmed_skill`, `upload_resume`, `get/download/edit/format_resume`, `get/save_llm_settings` |
 | AI / LLM services | `services/ai/` | `client.py` (failover chain + provider config), `prompts.py`, `embeddings.py`, `analysis.py`, `tailor.py` |
 | Career-platform adapters | `services/jobsources/` | `registry.detect_adapter`, adapters: `workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `adp`, `rippling`, `clinchtalent`; `poller.py`, `scoring.py`, `location.py`, `role.py`, `salary.py`, `seniority.py`, `requirements.py`, `discover.py` |
-| Resume & material tools | `services/` | `resume.py`, `resume_docx.py`, `resume_format.py`, `resume_style.py`, `resume_pdf.py`, `resume_integrity.py`, `material_refs.py`, `text.py` |
+| Resume & material tools | `services/` | `resume.py`, `resume_docx.py`, `resume_format.py`, `resume_style.py`, `resume_pdf.py`, `resume_integrity.py`, `cover_letter_docx.py`, `material_refs.py`, `text.py` |
 | Scheduler | `scheduler.py` | `start_scheduler`, `stop_scheduler`, `reschedule`, `get/save_scheduler_settings` (live Gmail sync + career-site polling) |
 | Gmail services | `services/gmail/` | `tokens.py` (OAuth tokens + UI credentials + disconnect), `client.py`, `rules.py`, `linking.py`, `sync.py` |
 | Tests | `tests/` | `conftest.py` (fresh SQLite per test), `test_properties.py` (Hypothesis), `test_applications.py`, `test_gmail_*.py`, `test_listing_actions.py`, `test_settings.py`, `test_resume*.py`, `test_tailor.py`, `test_materials.py`, etc. |
@@ -33,7 +33,7 @@
 | Badges & card helpers | `components/` | `badges.tsx`, `badge-constants.ts`, `jobcard.tsx`, `jobcard-utils.ts`, `Logo.tsx` |
 | Gmail & Settings UI | `components/` | `GmailBar.tsx`, `GmailSettingsCard.tsx`, `SchedulerSettings.tsx`, `LlmProviders.tsx`, `BlockedSenders.tsx` |
 | Profile & Resume UI | `components/` | `ProfileCard.tsx`, `profile-fields.tsx`, `location-targets.tsx`, `location-targets-model.ts`, `TrackedOrgs.tsx`, `ResumeCard.tsx`, `ResumeDocxPanel.tsx`, `ResumeFormatPanel.tsx` |
-| Listing detail & match | `components/` | `ListingDetail.tsx`, `MatchReport.tsx` |
+| Listing detail & match | `components/` | `ListingDetail.tsx`, `MatchReport.tsx`, `ResumeDiff.tsx`, `resume-diff.ts` |
 | Views | `views/` | `DashboardView`, `PipelineView` (Tracked & Staffing), `InboxView`, `JobsView` (Discover), `MaterialsView`, `ProfileView`, `SettingsView` |
 | App shell | `App.tsx` | tab nav + view switching |
 | Tests | `src/**/*.test.{ts,tsx}` | `api.test.ts`, `skillMatch.test.ts`, `badges.test.tsx`, `jobcard.test.ts`, `location-targets.test.tsx`, `ProfileCard.test.tsx`, `TrackedOrgs.test.tsx` |

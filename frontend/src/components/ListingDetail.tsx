@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
+import { ResumeDiff } from './ResumeDiff'
 import { ExternalLinkIcon, TrashIcon } from './badges'
 import { ReportScoreStat } from './jobcard'
 
@@ -55,6 +56,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [letterDraft, setLetterDraft] = useState('')
   const [letterSaving, setLetterSaving] = useState(false)
   const [rawDoc, setRawDoc] = useState<'resume' | 'cover' | null>(null)
+  const [resumeView, setResumeView] = useState<'diff' | 'preview' | 'raw'>('diff')
   const [copied, setCopied] = useState(false)
   const [editingMeta, setEditingMeta] = useState(false)
   const [metaDraft, setMetaDraft] = useState({ title: '', company: '', url: '', location: '' })
@@ -63,8 +65,10 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [materialSaving, setMaterialSaving] = useState(false)
   const [materialSaved, setMaterialSaved] = useState(false)
   // Formatted .docx export is only possible when the uploaded master
-  // resume is itself a .docx (it donates the styles).
+  // resume is itself a .docx (it donates the styles). Also capture the
+  // master resume's plain text to power the tailored-resume diff view.
   const [docxAvailable, setDocxAvailable] = useState(false)
+  const [masterResumeText, setMasterResumeText] = useState<string | null>(null)
 
   const analysis = listing.match_analysis
   const tailored = listing.tailored_resume
@@ -104,12 +108,14 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   useEffect(() => {
     api
       .getResume()
-      .then((r) =>
-        setDocxAvailable(
-          !!r?.filename?.toLowerCase().endsWith('.docx'),
-        ),
-      )
-      .catch(() => setDocxAvailable(false))
+      .then((r) => {
+        setDocxAvailable(!!r?.filename?.toLowerCase().endsWith('.docx'))
+        setMasterResumeText(r?.text ?? null)
+      })
+      .catch(() => {
+        setDocxAvailable(false)
+        setMasterResumeText(null)
+      })
   }, [])
 
   const anyRunning = analysisRunning || resumeRunning || coverRunning
@@ -581,13 +587,31 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                 <section>
                   <div className="mb-2 flex items-center justify-between">
                     {tailored?.status === 'done' && tailored.markdown && (
-                      <div className="flex flex-wrap gap-2 text-xs">
-                        <button
-                          onClick={() => setRawDoc(rawDoc === 'resume' ? null : 'resume')}
-                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <div
+                          className="inline-flex rounded border border-neutral-700 bg-neutral-950 p-0.5"
+                          role="group"
+                          aria-label="Resume view mode"
                         >
-                          {rawDoc === 'resume' ? 'Hide .md' : 'View .md'}
-                        </button>
+                          {(['diff', 'preview', 'raw'] as const).map((mode) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => {
+                                setEditingResume(false)
+                                setResumeView(mode)
+                              }}
+                              aria-pressed={!editingResume && resumeView === mode}
+                              className={`rounded px-2 py-0.5 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                                !editingResume && resumeView === mode
+                                  ? 'bg-neutral-800 font-medium text-neutral-100'
+                                  : 'text-neutral-400 hover:text-neutral-200'
+                              }`}
+                            >
+                              {mode === 'diff' ? 'Diff' : mode === 'preview' ? 'Preview' : 'Raw .md'}
+                            </button>
+                          ))}
+                        </div>
                         <button
                           onClick={() => void copyMarkdown(tailored.markdown ?? '')}
                           className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
@@ -694,10 +718,17 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                         </span>
                       </div>
                     </div>
-                  ) : rawDoc === 'resume' && tailored?.markdown ? (
+                  ) : resumeView === 'raw' && tailored?.markdown ? (
                     <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-relaxed text-neutral-300">
                       {tailored.markdown}
                     </pre>
+                  ) : resumeView === 'diff' && tailored?.markdown && masterResumeText ? (
+                    <ResumeDiff
+                      sourceText={masterResumeText}
+                      tailoredMarkdown={tailored.markdown}
+                      integrity={tailored.integrity}
+                      pageCount={tailored.page_count}
+                    />
                   ) : (
                     tailored?.markdown && (
                       <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-4">
@@ -749,7 +780,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
               ) : coverLetter?.status === 'done' && coverLetter.markdown ? (
                 <section>
                   <div className="mb-2 flex items-center justify-between">
-                    <div className="flex flex-wrap gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       <button
                         onClick={() => setRawDoc(rawDoc === 'cover' ? null : 'cover')}
                         className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
@@ -762,6 +793,22 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                       >
                         {copied ? 'Copied ✓' : 'Copy .md'}
                       </button>
+                      <a
+                        href={api.listingCoverLetterPdfUrl(listing.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
+                      >
+                        View PDF
+                      </a>
+                      {docxAvailable && (
+                        <a
+                          href={api.listingCoverLetterDocxUrl(listing.id)}
+                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
+                        >
+                          Download .docx
+                        </a>
+                      )}
                       <button
                         onClick={() => {
                           setLetterDraft(coverLetter.markdown ?? '')
@@ -784,6 +831,25 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                       </button>
                     </div>
                   </div>
+                  {(coverLetter.word_count != null ||
+                    (coverLetter.references && coverLetter.references.length > 0)) && (
+                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+                      {coverLetter.word_count != null && (
+                        <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-neutral-300">
+                          {coverLetter.word_count} words
+                        </span>
+                      )}
+                      {coverLetter.references && coverLetter.references.length > 0 && (
+                        <span
+                          className="rounded-full bg-emerald-950/70 px-2 py-0.5 text-emerald-300"
+                          title={coverLetter.references.join('\n')}
+                        >
+                          Styled from {coverLetter.references.length} reference letter
+                          {coverLetter.references.length === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {coverStale && (
                     <p className="mb-2 text-xs text-amber-400">
                       Resume changed since this was generated — re-generate for

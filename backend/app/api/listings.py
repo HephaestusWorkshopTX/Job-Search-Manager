@@ -855,6 +855,91 @@ def listing_resume_docx(
     )
 
 
+@router.get("/{listing_id}/cover-letter.pdf")
+def listing_cover_letter_pdf(
+    listing_id: int, session: Session = Depends(get_session)
+) -> Response:
+    """Render the stored cover letter to PDF on demand — uses the master
+    resume letterhead (.docx → LibreOffice PDF) when available."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    letter = listing.cover_letter or {}
+    markdown_text = letter.get("markdown")
+    if letter.get("status") != "done" or not markdown_text:
+        raise HTTPException(status_code=409, detail="no cover letter yet")
+
+    from app.services import cover_letter_docx, resume_docx, resume_pdf
+
+    profile = session.exec(select(UserProfile)).first()
+    template = resume_docx.template_path(profile)
+    source_resume = (profile.resume_text if profile else "") or ""
+    pdf_bytes: bytes | None = None
+    if template is not None and template.suffix.lower() == ".docx":
+        try:
+            _docx, pdf_bytes = cover_letter_docx.render_cover_letter_bundle(
+                markdown_text, template, source_resume_text=source_resume, target_pages=1
+            )
+        except Exception as exc:
+            log.exception("Cover letter PDF conversion failed for listing %s", listing_id)
+            raise HTTPException(
+                status_code=500, detail=f"cover letter pdf export failed: {exc}"
+            ) from exc
+    if pdf_bytes is None:
+        pdf_bytes = resume_pdf.markdown_to_pdf(markdown_text, None)
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="cover-letter.pdf"'},
+    )
+
+
+@router.get("/{listing_id}/cover-letter.docx")
+def listing_cover_letter_docx(
+    listing_id: int, session: Session = Depends(get_session)
+) -> Response:
+    """Render the stored cover letter to .docx styled with the master
+    resume's matching letterhead."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    letter = listing.cover_letter or {}
+    markdown_text = letter.get("markdown")
+    if letter.get("status") != "done" or not markdown_text:
+        raise HTTPException(status_code=409, detail="no cover letter yet")
+
+    from app.services import cover_letter_docx, resume_docx
+
+    profile = session.exec(select(UserProfile)).first()
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Formatted .docx export requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    source_resume = (profile.resume_text if profile else "") or ""
+    try:
+        data, _pdf = cover_letter_docx.render_cover_letter_bundle(
+            markdown_text, template, source_resume_text=source_resume, target_pages=1
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"cover letter docx export failed: {exc}"
+        ) from exc
+
+    return Response(
+        content=data,
+        media_type=resume_docx.DOCX_MIME,
+        headers={
+            "Content-Disposition": 'inline; filename="cover-letter.docx"'
+        },
+    )
+
+
 @router.post("/{listing_id}/save", response_model=Application, status_code=201)
 def save_listing(
     listing_id: int, session: Session = Depends(get_session)

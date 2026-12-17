@@ -235,8 +235,26 @@ export interface CoverLetter {
   generated_at?: string
   error?: string
   markdown?: string
+  /** Filenames of uploaded reference cover letters used as voice samples. */
+  references?: string[]
+  word_count?: number
   /** Hash of the resume the letter was written against — staleness signal. */
   resume_fingerprint?: string | null
+}
+
+export interface IntegrityMissingItem {
+  scope: 'header' | 'entry'
+  entry: string
+  field: string
+  expected: string
+}
+
+export interface ResumeIntegrity {
+  ok: boolean
+  source_entries: number
+  matched_entries: number
+  missing_count: number
+  missing: IntegrityMissingItem[]
 }
 
 export interface TailoredResume {
@@ -247,6 +265,8 @@ export interface TailoredResume {
   generated_at?: string
   error?: string
   markdown?: string
+  page_count?: number
+  integrity?: ResumeIntegrity
   plan?: {
     changes: ResumeChange[]
     /** Broader rewrites (restructure/merge/cut) — reviewed separately. */

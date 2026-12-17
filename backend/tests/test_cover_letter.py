@@ -1,0 +1,262 @@
+"""Tests for cover-letter style reference retrieval, generation metadata,
+and branded DOCX/PDF export using the master resume letterhead."""
+
+import io
+from pathlib import Path
+
+import pytest
+from docx import Document
+from docx.shared import Pt, RGBColor
+from fastapi.testclient import TestClient
+from sqlmodel import Session
+
+from app.api.materials import _detect_material_kind
+from app.models import (
+    ApplicationMaterial,
+    JobListing,
+    ListingStatus,
+    MaterialKind,
+    MaterialOrigin,
+    UserProfile,
+)
+from app.services import cover_letter_docx, material_refs, resume_docx, resume_pdf
+from app.services.ai import coverletter as cover_mod
+
+_SOURCE_RESUME = """Alex Rivera
+Biomedical Engineer | Systems Engineer
+(555) 014-8920 | alex.rivera@example.com | Denver Metro Area
+linkedin.com/in/alexrivera | github.com/ExampleOrg
+
+PROFESSIONAL EXPERIENCE
+Senior Systems Engineer
+Acme Medical Labs • Aug 2020 – Present • Denver, CO
+- Led cross-functional clinical software validation
+"""
+
+_SAMPLE_LETTER = """Dear Sample Health Hiring Team,
+
+I am applying for the Clinical Project Manager role at Sample Health. My background leading translational software and regulatory deliverables aligns directly with your clinical development priorities.
+
+Across my work at Acme Medical Labs, I managed project timelines, risk registers, and validation readiness for multi-team clinical releases.
+
+Sincerely,
+Alex Rivera
+"""
+
+
+def _make_master(path: Path) -> None:
+    doc = Document()
+    n = doc.add_paragraph("Alex Rivera")
+    n.runs[0].font.size = Pt(22)
+    n.runs[0].font.color.rgb = RGBColor(0x04, 0x90, 0x93)
+    tag = doc.add_paragraph("Biomedical Engineer | Systems Engineer")
+    tag.runs[0].bold = True
+    c = doc.add_paragraph("(555) 014-8920 | alex.rivera@example.com")
+    c.runs[0].font.size = Pt(10)
+    c.runs[0].font.color.rgb = RGBColor(0x3C, 0x7A, 0x7B)
+    doc.add_paragraph("EXPERIENCE", style="Heading 1")
+    doc.add_paragraph("Delivered clinical validation pipelines", style="List Bullet")
+    doc.save(path)
+
+
+class TestMaterialKindAndRefs:
+    def test_detects_cover_letter_with_letterhead_above_salutation(self) -> None:
+        text = (
+            "Alex Rivera\n"
+            "(555) 014-8920 | alex@example.com\n\n"
+            "November 11, 2026\n\n"
+            "Sample Health Team\n"
+            "Dear Hiring Committee,\n\n"
+            "I am applying for the project manager role.\n\n"
+            "Sincerely,\nAlex Rivera"
+        )
+        assert _detect_material_kind("application-note.docx", text) == MaterialKind.COVER_LETTER
+
+    def test_style_references_picks_up_cover_letters_and_blocks_cross_leak(
+        self, session: Session
+    ) -> None:
+        cl_body = (
+            "Dear Sample Health Hiring Team,\n\n"
+            "I managed clinical project timelines, validation readiness, and risk "
+            "registers across translational engineering teams for five years, "
+            "partnering directly with clinical and regulatory stakeholders."
+        )
+        res_body = (
+            "Alex Rivera\nBiomedical Engineer\nPROFESSIONAL EXPERIENCE\n"
+            "Acme Medical Labs • 2020 – 2025 • Denver, CO\n"
+            "- Engineered automated validation pipelines and software releases "
+            "for clinical R&D teams across multiple hospital sites."
+        )
+        # Simulate an older upload where a cover letter landed with kind=RESUME.
+        session.add(
+            ApplicationMaterial(
+                kind=MaterialKind.RESUME,
+                origin=MaterialOrigin.UPLOADED,
+                filename="AlexRivera_ClinicalPM_CoverLetter.docx",
+                text=cl_body,
+            )
+        )
+        session.add(
+            ApplicationMaterial(
+                kind=MaterialKind.RESUME,
+                origin=MaterialOrigin.UPLOADED,
+                filename="26-12-13_AlexRivera_Resume.docx",
+                text=res_body,
+            )
+        )
+        session.commit()
+
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-1",
+            title="Clinical Project Manager",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-1",
+            description="Manage clinical project timelines and risk registers.",
+            status=ListingStatus.SAVED,
+        )
+        cl_text, cl_names = material_refs.style_references_with_names(
+            session, MaterialKind.COVER_LETTER, listing=listing
+        )
+        assert cl_names == ["AlexRivera_ClinicalPM_CoverLetter.docx"]
+        assert "Dear Sample Health Hiring Team" in cl_text
+
+        res_text, res_names = material_refs.style_references_with_names(
+            session, MaterialKind.RESUME, listing=listing
+        )
+        assert res_names == ["26-12-13_AlexRivera_Resume.docx"]
+        assert "Dear Sample Health Hiring Team" not in res_text
+
+
+class TestCoverLetterExport:
+    def test_docx_includes_matching_letterhead_and_dedupes_top(
+        self, tmp_path
+    ) -> None:
+        master = tmp_path / "master.docx"
+        _make_master(master)
+        # Even if the letter text repeats name/contact at the top, letterhead
+        # should appear once cleanly above the date and salutation.
+        dup_letter = "Alex Rivera\n(555) 014-8920 | alex.rivera@example.com\n\n" + _SAMPLE_LETTER
+        data = cover_letter_docx.cover_letter_to_docx(
+            dup_letter, master, source_resume_text=_SOURCE_RESUME, date_str="December 17, 2026"
+        )
+        doc = Document(io.BytesIO(data))
+        texts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        assert texts[0] == "Alex Rivera"
+        assert any("alex.rivera@example.com" in t for t in texts[:3])
+        assert "December 17, 2026" in texts
+        assert any(t.startswith("Dear Sample Health Hiring Team") for t in texts)
+        # Duplicate contact line from letter body must not repeat.
+        contact_hits = [t for t in texts if "alex.rivera@example.com" in t]
+        assert len(contact_hits) == 1
+
+    def test_single_newline_letter_keeps_separate_paragraphs_and_dedupes_links(
+        self, tmp_path
+    ) -> None:
+        master = tmp_path / "master.docx"
+        _make_master(master)
+        single_nl_letter = "\n".join([
+            "Alex Rivera",
+            "(555) 014-8920 | alex.rivera@example.com | Denver Metro Area",
+            "linkedin.com/in/alexrivera | github.com/ExampleOrg",
+            "Sample Health",
+            "Hiring Committee",
+            "Dear Sample Health Hiring Team,",
+            "First paragraph describing clinical validation and project delivery.",
+            "Second paragraph connecting systems leadership to clinical milestones.",
+            "Sincerely,",
+            "Alex Rivera",
+        ])
+        data = cover_letter_docx.cover_letter_to_docx(
+            single_nl_letter,
+            master,
+            source_resume_text=_SOURCE_RESUME,
+            date_str="December 17, 2026",
+        )
+        doc = Document(io.BytesIO(data))
+        texts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        assert "Dear Sample Health Hiring Team," in texts
+        assert "First paragraph describing clinical validation and project delivery." in texts
+        assert "Second paragraph connecting systems leadership to clinical milestones." in texts
+        assert "Sincerely," in texts
+        assert texts[-1] == "Alex Rivera"
+        # Recipient address preserved; candidate links not duplicated.
+        assert "Sample Health" in texts
+        assert sum(1 for t in texts if "linkedin.com/in/alexrivera" in t) == 1
+
+    @pytest.mark.skipif(
+        not resume_pdf.libreoffice_available(), reason="LibreOffice not installed"
+    )
+    def test_cover_letter_endpoints_return_1_page_pdf_and_docx(
+        self, client: TestClient, session: Session, tmp_path, monkeypatch
+    ) -> None:
+        resume_dir = tmp_path / "resumes"
+        resume_dir.mkdir()
+        monkeypatch.setattr(resume_docx, "_RESUME_DIR", resume_dir)
+        _make_master(resume_dir / "cv.docx")
+
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_filename="cv.docx",
+                resume_text=_SOURCE_RESUME,
+            )
+        )
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-2",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-2",
+            status=ListingStatus.SAVED,
+            cover_letter={"status": "done", "markdown": _SAMPLE_LETTER},
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+
+        docx_resp = client.get(f"/api/listings/{listing.id}/cover-letter.docx")
+        assert docx_resp.status_code == 200
+        assert docx_resp.content[:2] == b"PK"
+
+        pdf_resp = client.get(f"/api/listings/{listing.id}/cover-letter.pdf")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.content[:5] == b"%PDF-"
+        assert resume_pdf.pdf_page_count(pdf_resp.content) == 1
+
+    def test_generate_records_references_and_word_count(
+        self, session: Session, monkeypatch
+    ) -> None:
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_text=_SOURCE_RESUME,
+            )
+        )
+        session.add(
+            ApplicationMaterial(
+                kind=MaterialKind.COVER_LETTER,
+                origin=MaterialOrigin.UPLOADED,
+                filename="Sample_CoverLetter.docx",
+                text=_SAMPLE_LETTER + " Extra context describing clinical project leadership in detail.",
+            )
+        )
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-3",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-3",
+            description="Lead clinical development projects and risk registers.",
+            status=ListingStatus.SAVED,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+
+        monkeypatch.setattr(cover_mod, "chat", lambda *a, **k: _SAMPLE_LETTER)
+        cover_mod._run(session, listing)
+
+        assert listing.cover_letter["status"] == "done"
+        assert listing.cover_letter["references"] == ["Sample_CoverLetter.docx"]
+        assert listing.cover_letter["word_count"] == len(_SAMPLE_LETTER.split())
