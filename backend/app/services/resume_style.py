@@ -679,18 +679,21 @@ def _md_blocks_with_extras(md_text: str):
         if re.match(r"^#{2,6}\s", stripped):
             seen_section = True
             past_header = True
-        elif (
-            not stripped.startswith(("#", "-", "*", "•", "|", ":::"))
-            and _is_plain_section_heading(stripped)
-        ):
-            # Normalize bare ALL-CAPS section headings ('SKILLS',
-            # 'PROFESSIONAL EXPERIENCE') so _md_blocks recognizes the
-            # header boundary and yields kind='heading'.
-            seen_section = True
-            past_header = True
-            pending.append(f"## {stripped}")
-            i += 1
-            continue
+        elif not stripped.startswith(("#", "-", "•", "|", ":::")):
+            # Normalize bare or bold-wrapped ALL-CAPS section headings
+            # ('SKILLS', '**EDUCATION**', 'PROFESSIONAL EXPERIENCE') so
+            # _md_blocks recognizes the header boundary and yields 'heading'.
+            unbold = (
+                stripped[2:-2].strip()
+                if stripped.startswith("**") and stripped.endswith("**") and stripped.count("**") == 2
+                else stripped
+            )
+            if not unbold.startswith("*") and _is_plain_section_heading(unbold):
+                seen_section = True
+                past_header = True
+                pending.append(f"## {unbold}")
+                i += 1
+                continue
         # Markdown table: header row, separator, body rows.
         if (
             stripped.startswith("|")

@@ -10,6 +10,7 @@ from app.services.jobsources.location import (
 )
 from app.services.jobsources.salary import extract_salary
 from app.services.jobsources.seniority import LEVELS, parse_level
+from app.services.resume_integrity import check_structural_preservation
 
 _VALID_LEVEL_KEYS = {lv.key for lv in LEVELS}
 _ASCII_TEXT = st.text(alphabet=st.characters(min_codepoint=32, max_codepoint=126), max_size=80)
@@ -127,3 +128,93 @@ class TestLocationProperties:
         geo = parse_target_locations(f"In-Person: {state}")
         assert location_ok(f"Springfield, {state}", geo) is True
         assert location_ok(f"Remote - {state}", geo) is True
+
+
+_SYNTH_MONTHS = st.sampled_from(["Jan", "Mar", "May", "Aug", "Oct", "Dec"])
+_SYNTH_CITIES = st.sampled_from(["Springfield", "Fairview", "Riverside", "Oakville", "Lakewood"])
+_SYNTH_TITLES = st.sampled_from([
+    "Systems Engineer",
+    "Project Manager",
+    "Research Analyst",
+    "Software Developer",
+    "Clinical Coordinator",
+])
+_SYNTH_ORGS = st.sampled_from([
+    "Example Medical Labs",
+    "Sample Bio Institute",
+    "Acme Health Systems",
+    "Northstar Research Group",
+    "Vertex Diagnostics",
+])
+
+
+@st.composite
+def _synthetic_resume(draw):
+    city = draw(_SYNTH_CITIES)
+    state = draw(_US_STATE_CODE)
+    start_yr = draw(st.integers(min_value=2010, max_value=2022))
+    end_yr = draw(st.integers(min_value=start_yr + 1, max_value=2026))
+    sm = draw(_SYNTH_MONTHS)
+    em = draw(_SYNTH_MONTHS)
+    title = draw(_SYNTH_TITLES)
+    org = draw(_SYNTH_ORGS)
+    loc = f"{city}, {state}"
+    dates = f"{sm} {start_yr} – {em} {end_yr}"
+    email = f"sample{start_yr}@example.com"
+    phone = f"(555) {start_yr % 900 + 100:03d}-{end_yr:04d}"
+    link = f"portfolio.example/sample{start_yr}"
+    text = (
+        f"Alex Rivera\n"
+        f"{phone} | {email} | {loc}\n"
+        f"{link}\n\n"
+        f"PROFESSIONAL EXPERIENCE\n"
+        f"{title}\n"
+        f"{org} • {dates} • {loc}\n"
+        f"- Delivered validated project milestones.\n"
+    )
+    return {
+        "text": text,
+        "email": email,
+        "phone": phone,
+        "link": link,
+        "loc": loc,
+        "title": title,
+        "org": org,
+        "dates": dates,
+    }
+
+
+class TestResumeIntegrityProperties:
+    @given(_synthetic_resume())
+    def test_identity_always_passes(self, case: dict) -> None:
+        rep = check_structural_preservation(case["text"], case["text"])
+        assert rep.ok is True
+        assert rep.source_entries == 1
+        assert rep.matched_entries == 1
+
+    @given(_synthetic_resume(), st.sampled_from(["email", "phone", "link", "org", "dates", "loc"]))
+    def test_dropping_any_structural_field_is_detected(
+        self, case: dict, drop_key: str
+    ) -> None:
+        mutated = case["text"].replace(case[drop_key], "")
+        rep = check_structural_preservation(case["text"], mutated)
+        assert rep.ok is False
+        expected_field = {
+            "email": "email",
+            "phone": "phone",
+            "link": "link",
+            "org": "company",
+            "dates": "dates",
+            "loc": "location",
+        }[drop_key]
+        assert any(m.field == expected_field for m in rep.missing)
+
+    @given(_synthetic_resume())
+    def test_dash_and_markdown_reformatting_remains_valid(self, case: dict) -> None:
+        reformatted = (
+            case["text"]
+            .replace("–", "-")
+            .replace(case["title"], f"**{case['title']}**")
+        )
+        rep = check_structural_preservation(case["text"], reformatted)
+        assert rep.ok is True

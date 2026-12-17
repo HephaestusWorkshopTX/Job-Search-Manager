@@ -485,9 +485,56 @@ def _run_apply(
 
     markdown = _ensure_contact_info(markdown, resume_text)
 
+    # Verify structural preservation (header contact/links/location and
+    # every entry's title, company/org, dates, and location). If any
+    # source elements were dropped, run one targeted repair pass.
+    from app.services.resume_integrity import check_structural_preservation
+
+    integrity = check_structural_preservation(resume_text, markdown)
+    if not integrity.ok:
+        log.info(
+            "Tailored resume for listing %s dropped %d structural element(s); "
+            "running repair pass",
+            listing.id,
+            len(integrity.missing),
+        )
+        repaired = chat(
+            [
+                {
+                    "role": "system",
+                    "content": "You are an expert resume editor. Output only the repaired resume in Markdown.",
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "The tailored resume below dropped required structural "
+                        "elements from the original resume. Restore EVERY missing "
+                        "element listed below verbatim (exact header contact/links/"
+                        "location, job titles, companies/schools, date ranges, and "
+                        "city/state locations) while keeping all tailored bullet "
+                        "wording intact. Output ONLY the Markdown.\n\n"
+                        f"Missing structural elements:\n{integrity.summary()}\n\n"
+                        f"Original resume:\n{resume_text[:_MAX_RESUME_CHARS]}\n\n"
+                        f"Tailored resume to repair:\n{markdown}"
+                    ),
+                },
+            ],
+            temperature=0.2,
+            timeout=300.0,
+        ).strip()
+        if repaired:
+            repaired = _ensure_contact_info(repaired, resume_text)
+            repaired_integrity = check_structural_preservation(
+                resume_text, repaired
+            )
+            if len(repaired_integrity.missing) <= len(integrity.missing):
+                markdown = repaired
+                integrity = repaired_integrity
+
     # Verify rendered page count against the target length limit when a
     # .docx master and LibreOffice are available; if it overflows, run
-    # one targeted tightening pass so the finished resume fits.
+    # one targeted tightening pass so the finished resume fits without
+    # sacrificing structural metadata.
     from app.services.resume_pdf import parse_target_pages
 
     target_pages = parse_target_pages(length_limit)
@@ -510,11 +557,12 @@ def _run_apply(
                     "role": "user",
                     "content": (
                         f"The tailored resume below rendered to {page_count} pages, "
-                        f"which exceeds the {length_limit} limit. Tighten phrasing "
-                        "and trim verbose bullets so it fits comfortably within "
-                        f"{target_pages} page(s) while keeping the exact name, "
-                        "contact info, section structure, employers, titles, dates, "
-                        "and key tailored points intact. Output ONLY the Markdown.\n\n"
+                        f"which exceeds the {length_limit} limit. Tighten bullet "
+                        "phrasing so it fits comfortably within "
+                        f"{target_pages} page(s). You MUST keep the exact name, "
+                        "contact info, links, section structure, and EVERY entry's "
+                        "job title, company/institution, city/state location, and "
+                        "date range verbatim. Output ONLY the Markdown.\n\n"
                         f"{markdown}"
                     ),
                 },
@@ -523,14 +571,28 @@ def _run_apply(
             timeout=300.0,
         ).strip()
         if tightened:
-            markdown = _ensure_contact_info(tightened, resume_text)
-            page_count = _measure_pages(session, markdown)
+            tightened = _ensure_contact_info(tightened, resume_text)
+            tightened_integrity = check_structural_preservation(
+                resume_text, tightened
+            )
+            if len(tightened_integrity.missing) <= len(integrity.missing):
+                markdown = tightened
+                integrity = tightened_integrity
+                page_count = _measure_pages(session, markdown)
+            else:
+                log.warning(
+                    "Tightening pass for listing %s dropped %d structural "
+                    "element(s); keeping structurally intact version",
+                    listing.id,
+                    len(tightened_integrity.missing) - len(integrity.missing),
+                )
 
     payload: dict[str, Any] = {
         "status": "done",
         "markdown": markdown,
         "applied_changes": approved + approved_structural,
         "resume_fingerprint": resume_fp,
+        "integrity": integrity.as_dict(),
         "generated_at": _now(),
     }
     if page_count is not None:

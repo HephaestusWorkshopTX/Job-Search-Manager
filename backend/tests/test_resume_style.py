@@ -421,3 +421,18 @@ class TestLayoutRegressionClasses:
         assert by_substr["Requirements Specifications"]["role"] == "skills_value"
         assert by_substr["Publications"]["role"] == "skills_label"
         assert by_substr["3 peer-reviewed publications"]["role"] == "skills_value"
+
+    def test_bold_all_caps_section_headings_recognized(self, ruleset) -> None:
+        md = (
+            "# Alex Rivera\n"
+            "alex@example.com\n\n"
+            "**COMMUNITY & PUBLIC SERVICE**\n"
+            "- Organized events\n\n"
+            "**EDUCATION**\n"
+            "- BS Computer Science\n\n"
+            "**SKILLS**\n"
+            "* **Clinical Research:** REDCap, Trials\n"
+        )
+        blocks = styled_blocks(md, ruleset)
+        sections = [t for k, t, p in blocks if k == "heading" and p.get("role") == "section"]
+        assert sections == ["COMMUNITY & PUBLIC SERVICE", "EDUCATION", "SKILLS"]
