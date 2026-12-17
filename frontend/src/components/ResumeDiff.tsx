@@ -7,6 +7,7 @@ interface ResumeDiffProps {
   tailoredMarkdown: string
   integrity?: ResumeIntegrity
   pageCount?: number
+  emptyLabel?: string
 }
 
 export function ResumeDiff({
@@ -14,6 +15,7 @@ export function ResumeDiff({
   tailoredMarkdown,
   integrity,
   pageCount,
+  emptyLabel = 'No content lines differ from the master resume. Switch to Full diff to inspect every line.',
 }: ResumeDiffProps) {
   const [changesOnly, setChangesOnly] = useState(true)
 
@@ -106,7 +108,7 @@ export function ResumeDiff({
 
       {visibleRows.length === 0 ? (
         <p className="text-xs text-neutral-500">
-          No content lines differ from the master resume. Switch to Full diff to inspect every line.
+          {emptyLabel}
         </p>
       ) : (
         <ul className="flex flex-col gap-1.5 text-xs leading-relaxed">

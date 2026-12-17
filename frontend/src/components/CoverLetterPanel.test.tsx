@@ -1,0 +1,122 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../api'
+import type { JobListing } from '../types'
+import { CoverLetterPanel } from './CoverLetterPanel'
+
+const BASE_LISTING: JobListing = {
+  id: 42,
+  source: 'linkedin',
+  external_id: 'ex-42',
+  title: 'Clinical Project Manager',
+  company: 'Sample Health',
+  url: 'https://example.com/jobs/42',
+  location: 'Denver, CO',
+  description: 'Lead clinical development timelines and regulatory validation.',
+  match_score: 88,
+  match_breakdown: null,
+  match_analysis: null,
+  tailored_resume: null,
+  cover_letter: {
+    status: 'done',
+    markdown: 'Dear Sample Health Hiring Team,\n\nOriginal draft paragraph.\n\nSincerely,\nAlex Rivera',
+    previous_markdown: 'Dear Sample Health Hiring Team,\n\nEarlier draft paragraph.\n\nSincerely,\nAlex Rivera',
+    draft_hash: 'aaa111',
+    word_count: 11,
+    references: ['Sample_CoverLetter.docx'],
+    review: {
+      status: 'done',
+      draft_hash: 'aaa111',
+      overall_score: 86,
+      summary: 'Strong clinical focus with clear voice.',
+      voice_match: 'Consistent with reference letters.',
+      length_assessment: 'Fits comfortably on one page.',
+      strengths: ['Direct opening'],
+      covered_priorities: ['Clinical validation'],
+      missed_priorities: ['Budget tracking'],
+      cliches_or_flags: [],
+      suggestions: [
+        {
+          target: 'Paragraph 2',
+          issue: 'Add scope detail.',
+          suggestion: 'Mention cross-functional team coordination.',
+        },
+      ],
+    },
+  },
+  salary_min: null,
+  salary_max: null,
+  salary_text: null,
+  seniority: null,
+  status: 'saved',
+  tracked_org_id: null,
+  already_in_pipeline: false,
+  first_seen_at: '2026-12-01T00:00:00Z',
+  last_seen_at: '2026-12-01T00:00:00Z',
+}
+
+describe('CoverLetterPanel', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('edits draft inline and submits updated text via Save & Analyze', async () => {
+    const updated: JobListing = { ...BASE_LISTING }
+    const reviewSpy = vi.spyOn(api, 'reviewCoverLetter').mockResolvedValue(updated)
+    const onUpdated = vi.fn()
+
+    render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={onUpdated}
+        onError={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const box = screen.getByLabelText('Edit cover letter draft')
+    fireEvent.change(box, { target: { value: 'Dear Team,\n\nHand-edited copy.\n\nSincerely,\nAlex Rivera' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Analyze' }))
+
+    await waitFor(() => {
+      expect(reviewSpy).toHaveBeenCalledWith(
+        42,
+        'Dear Team,\n\nHand-edited copy.\n\nSincerely,\nAlex Rivera',
+        true,
+      )
+    })
+    expect(onUpdated).toHaveBeenCalledWith(updated)
+  })
+
+  it('renders review scorecard, feeds suggestion into revision notes, and reverts to prior draft', async () => {
+    const revertSpy = vi.spyOn(api, 'updateListingCoverLetter').mockResolvedValue(BASE_LISTING)
+
+    render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('86/100')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+ Revision note' }))
+    const notesBox = screen.getByLabelText('Revision instructions (optional)') as HTMLTextAreaElement
+    expect(notesBox.value).toContain('Paragraph 2: Mention cross-functional team coordination.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revert to prior draft' }))
+    await waitFor(() => {
+      expect(revertSpy).toHaveBeenCalledWith(42, BASE_LISTING.cover_letter?.previous_markdown)
+    })
+  })
+})

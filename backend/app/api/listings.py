@@ -15,6 +15,8 @@ from app.models import (
     Application,
     ApplicationKind,
     ApplicationStage,
+    CoverLetterReviewIn,
+    CoverLetterReviseIn,
     JobListing,
     JobListingRead,
     JobSource,
@@ -30,7 +32,12 @@ from app.models import (
 from app.services.ai import llm_available
 from app.services.ai.analysis import analyze_listing
 from app.services.ai.embeddings import similarity_scores
-from app.services.ai.coverletter import generate_cover_letter
+from app.services.ai.coverletter import (
+    draft_hash,
+    generate_cover_letter,
+    review_cover_letter,
+    revise_cover_letter,
+)
 from app.services.ai.tailor import apply_tailored_resume, generate_tailored_resume
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.feedback import FeedbackIndex
@@ -723,11 +730,103 @@ def update_listing_cover_letter(
     if letter.get("status") != "done":
         raise HTTPException(status_code=409, detail="no cover letter to edit")
     letter["markdown"] = payload.markdown
+    letter["draft_hash"] = draft_hash(payload.markdown)
+    letter["word_count"] = len(payload.markdown.split())
     letter["edited_at"] = utcnow().isoformat()
     listing.cover_letter = letter
     session.add(listing)
     session.commit()
     session.refresh(listing)
+    return listing
+
+
+@router.post("/{listing_id}/cover-letter/review", response_model=JobListingRead)
+def review_listing_cover_letter(
+    listing_id: int,
+    background_tasks: BackgroundTasks,
+    payload: CoverLetterReviewIn | None = None,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Analyze the current (possibly hand-edited) cover letter draft against
+    the job posting, resume, and uploaded style references — non-destructive."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if not llm_available():
+        raise HTTPException(status_code=503, detail="no LLM provider configured")
+    letter = dict(listing.cover_letter or {})
+    incoming = (payload.markdown if payload and payload.markdown is not None else None)
+    if incoming is not None and incoming.strip():
+        letter["status"] = "done"
+        letter["markdown"] = incoming
+        letter["draft_hash"] = draft_hash(incoming)
+        letter["word_count"] = len(incoming.split())
+        letter["edited_at"] = utcnow().isoformat()
+    if letter.get("status") != "done" or not (letter.get("markdown") or "").strip():
+        raise HTTPException(status_code=409, detail="no cover letter to analyze")
+    existing_review = letter.get("review") or {}
+    if (
+        existing_review.get("status") == "running"
+        and not _stale_running(existing_review)
+        and not force
+    ):
+        return listing
+    letter["review"] = {"status": "running", "started_at": utcnow().isoformat()}
+    listing.cover_letter = letter
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    background_tasks.add_task(review_cover_letter, listing_id)
+    return listing
+
+
+@router.post("/{listing_id}/cover-letter/revise", response_model=JobListingRead)
+def revise_listing_cover_letter(
+    listing_id: int,
+    payload: CoverLetterReviseIn,
+    background_tasks: BackgroundTasks,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Revise the current cover letter draft using optional user notes and/or
+    the latest review feedback, preserving the prior draft for diff & revert."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if not llm_available():
+        raise HTTPException(status_code=503, detail="no LLM provider configured")
+    letter = dict(listing.cover_letter or {})
+    if payload.markdown is not None and payload.markdown.strip():
+        letter["status"] = "done"
+        letter["markdown"] = payload.markdown
+        letter["draft_hash"] = draft_hash(payload.markdown)
+        letter["word_count"] = len(payload.markdown.split())
+        letter["edited_at"] = utcnow().isoformat()
+    if letter.get("status") != "done" or not (letter.get("markdown") or "").strip():
+        raise HTTPException(status_code=409, detail="no cover letter to revise")
+    existing_rev = letter.get("revising") or {}
+    if (
+        existing_rev.get("status") == "running"
+        and not _stale_running(existing_rev)
+        and not force
+    ):
+        return listing
+    letter["revising"] = {
+        "status": "running",
+        "started_at": utcnow().isoformat(),
+        "instructions": payload.instructions.strip(),
+    }
+    listing.cover_letter = letter
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    background_tasks.add_task(
+        revise_cover_letter,
+        listing_id,
+        payload.instructions,
+        payload.use_review,
+    )
     return listing
 
 

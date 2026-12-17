@@ -623,6 +623,20 @@ class ResumeMarkdownIn(SQLModel):
     markdown: str
 
 
+class CoverLetterReviewIn(SQLModel):
+    """Optional updated cover-letter draft submitted for AI critique."""
+
+    markdown: Optional[str] = None
+
+
+class CoverLetterReviseIn(SQLModel):
+    """Guided AI revision request for the listing's cover letter draft."""
+
+    instructions: str = ""
+    use_review: bool = True
+    markdown: Optional[str] = None
+
+
 class ListingUpdate(SQLModel):
     """Hand edits to a listing's identifying fields — scraped values are
     occasionally wrong or truncated (e.g. LinkedIn URLs missing the

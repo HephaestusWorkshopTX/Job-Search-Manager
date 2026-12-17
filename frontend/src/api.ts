@@ -210,6 +210,24 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ markdown }),
     }),
+  reviewCoverLetter: (id: number, markdown?: string, force = false) =>
+    request<JobListing>(`/listings/${id}/cover-letter/review${force ? '?force=true' : ''}`, {
+      method: 'POST',
+      body: JSON.stringify(markdown !== undefined ? { markdown } : {}),
+    }),
+  reviseCoverLetter: (
+    id: number,
+    opts: { instructions?: string; use_review?: boolean; markdown?: string },
+    force = false,
+  ) =>
+    request<JobListing>(`/listings/${id}/cover-letter/revise${force ? '?force=true' : ''}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        instructions: opts.instructions ?? '',
+        use_review: opts.use_review ?? true,
+        ...(opts.markdown !== undefined ? { markdown: opts.markdown } : {}),
+      }),
+    }),
   saveListing: (id: number) =>
     request<Application>(`/listings/${id}/save`, { method: 'POST' }),
   dismissListing: (id: number) =>

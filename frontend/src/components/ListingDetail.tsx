@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
+import { CoverLetterPanel } from './CoverLetterPanel'
 import { ResumeDiff } from './ResumeDiff'
 import { ExternalLinkIcon, TrashIcon } from './badges'
 import { ReportScoreStat } from './jobcard'
@@ -52,10 +53,6 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [editingResume, setEditingResume] = useState(false)
   const [resumeDraft, setResumeDraft] = useState('')
   const [resumeSaving, setResumeSaving] = useState(false)
-  const [editingLetter, setEditingLetter] = useState(false)
-  const [letterDraft, setLetterDraft] = useState('')
-  const [letterSaving, setLetterSaving] = useState(false)
-  const [rawDoc, setRawDoc] = useState<'resume' | 'cover' | null>(null)
   const [resumeView, setResumeView] = useState<'diff' | 'preview' | 'raw'>('diff')
   const [copied, setCopied] = useState(false)
   const [editingMeta, setEditingMeta] = useState(false)
@@ -75,7 +72,10 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const coverLetter = listing.cover_letter
   const analysisRunning = analysis?.status === 'running'
   const resumeRunning = tailored?.status === 'running'
-  const coverRunning = coverLetter?.status === 'running'
+  const coverRunning =
+    coverLetter?.status === 'running' ||
+    coverLetter?.review?.status === 'running' ||
+    coverLetter?.revising?.status === 'running'
   const plan = tailored?.status === 'review' ? tailored.plan : undefined
   const resumeFp = useResumeFingerprint()
   const analysisStale =
@@ -215,56 +215,6 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
       await api.createMaterial({
         kind: 'resume',
         filename: `${listing.company} - ${listing.title} (tailored).md`,
-        text: markdown,
-        origin: 'generated',
-        role: listing.title,
-        company: listing.company,
-        listing_id: listing.id,
-      })
-      setMaterialSaved(true)
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : 'failed to save to materials')
-    } finally {
-      setMaterialSaving(false)
-    }
-  }
-
-  const runCoverLetter = async (force: boolean) => {
-    setBusy('cover')
-    setActionError(null)
-    try {
-      setListing(await api.generateCoverLetter(listing.id, force))
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : 'cover letter failed')
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const saveLetterEdit = async () => {
-    setLetterSaving(true)
-    setActionError(null)
-    try {
-      setListing(await api.updateListingCoverLetter(listing.id, letterDraft))
-      setEditingLetter(false)
-      onChanged?.()
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : 'cover letter save failed')
-    } finally {
-      setLetterSaving(false)
-    }
-  }
-
-  const saveLetterToMaterials = async () => {
-    const markdown = coverLetter?.markdown
-    if (!markdown) return
-    setMaterialSaving(true)
-    setActionError(null)
-    setMaterialSaved(false)
-    try {
-      await api.createMaterial({
-        kind: 'cover_letter',
-        filename: `${listing.company} - ${listing.title} (cover letter).md`,
         text: markdown,
         origin: 'generated',
         role: listing.title,
@@ -752,152 +702,17 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
           )}
 
           {tab === 'cover' && (
-            <div className="mt-4 flex flex-col gap-4">
-              <div>
-                <button
-                  onClick={() => void runCoverLetter(coverLetter?.status === 'done')}
-                  disabled={busy !== null || coverRunning}
-                  className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium hover:bg-emerald-600 disabled:opacity-50"
-                >
-                  {coverRunning
-                    ? `Writing… ${STAGE_LABELS[coverLetter?.stage ?? ''] ?? ''}`
-                    : coverLetter?.status === 'done'
-                      ? 'Re-generate cover letter'
-                      : 'Generate cover letter'}
-                </button>
-              </div>
-
-              {coverRunning ? (
-                <p className="text-sm text-neutral-400">
-                  {STAGE_LABELS[coverLetter?.stage ?? ''] ?? 'working'}
-                  {elapsed(coverLetter?.started_at) !== null &&
-                    ` · ${elapsed(coverLetter?.started_at)}s elapsed`}
-                </p>
-              ) : coverLetter?.status === 'error' ? (
-                <p className="text-sm text-red-400">
-                  Cover letter failed: {coverLetter.error ?? 'unknown error'}
-                </p>
-              ) : coverLetter?.status === 'done' && coverLetter.markdown ? (
-                <section>
-                  <div className="mb-2 flex items-center justify-between">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <button
-                        onClick={() => setRawDoc(rawDoc === 'cover' ? null : 'cover')}
-                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                      >
-                        {rawDoc === 'cover' ? 'Hide .md' : 'View .md'}
-                      </button>
-                      <button
-                        onClick={() => void copyMarkdown(coverLetter.markdown ?? '')}
-                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                      >
-                        {copied ? 'Copied ✓' : 'Copy .md'}
-                      </button>
-                      <a
-                        href={api.listingCoverLetterPdfUrl(listing.id)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                      >
-                        View PDF
-                      </a>
-                      {docxAvailable && (
-                        <a
-                          href={api.listingCoverLetterDocxUrl(listing.id)}
-                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                        >
-                          Download .docx
-                        </a>
-                      )}
-                      <button
-                        onClick={() => {
-                          setLetterDraft(coverLetter.markdown ?? '')
-                          setEditingLetter((v) => !v)
-                        }}
-                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                      >
-                        {editingLetter ? 'Done editing' : 'Edit'}
-                      </button>
-                      <button
-                        onClick={() => void saveLetterToMaterials()}
-                        disabled={materialSaving}
-                        className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
-                      >
-                        {materialSaving
-                          ? 'Saving…'
-                          : materialSaved
-                            ? 'Saved to materials ✓'
-                            : 'Save to materials'}
-                      </button>
-                    </div>
-                  </div>
-                  {(coverLetter.word_count != null ||
-                    (coverLetter.references && coverLetter.references.length > 0)) && (
-                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-neutral-400">
-                      {coverLetter.word_count != null && (
-                        <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-neutral-300">
-                          {coverLetter.word_count} words
-                        </span>
-                      )}
-                      {coverLetter.references && coverLetter.references.length > 0 && (
-                        <span
-                          className="rounded-full bg-emerald-950/70 px-2 py-0.5 text-emerald-300"
-                          title={coverLetter.references.join('\n')}
-                        >
-                          Styled from {coverLetter.references.length} reference letter
-                          {coverLetter.references.length === 1 ? '' : 's'}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {coverStale && (
-                    <p className="mb-2 text-xs text-amber-400">
-                      Resume changed since this was generated — re-generate for
-                      the current resume.
-                    </p>
-                  )}
-                  {editingLetter ? (
-                    <div className="flex flex-col gap-2">
-                      <textarea
-                        value={letterDraft}
-                        onChange={(e) => setLetterDraft(e.target.value)}
-                        rows={16}
-                        className="w-full rounded-lg border border-neutral-800 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
-                      />
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => void saveLetterEdit()}
-                          disabled={letterSaving}
-                          className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium hover:bg-sky-500 disabled:opacity-50"
-                        >
-                          {letterSaving ? 'Saving…' : 'Save edits'}
-                        </button>
-                        <button
-                          onClick={() => setEditingLetter(false)}
-                          className="rounded-lg px-3 py-1.5 text-sm text-neutral-400 hover:bg-neutral-800"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : rawDoc === 'cover' ? (
-                    <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-relaxed text-neutral-300">
-                      {coverLetter.markdown}
-                    </pre>
-                  ) : (
-                    <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-4">
-                      <MarkdownLite text={coverLetter.markdown} />
-                    </div>
-                  )}
-                </section>
-              ) : (
-                <p className="text-sm text-neutral-500">
-                  No cover letter yet — generates a tailored draft from the
-                  job description, your resume, and past letters as style
-                  references.
-                </p>
-              )}
-            </div>
+            <CoverLetterPanel
+              listing={listing}
+              docxAvailable={docxAvailable}
+              coverStale={coverStale}
+              busy={busy !== null}
+              elapsed={elapsed}
+              renderMarkdown={(text) => <MarkdownLite text={text} />}
+              onListingUpdated={setListing}
+              onError={setActionError}
+              onChanged={onChanged}
+            />
           )}
         </div>
 

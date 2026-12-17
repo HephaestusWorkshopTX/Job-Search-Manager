@@ -227,19 +227,59 @@ export interface ResumeChange {
   detail: string
 }
 
+export interface CoverLetterSuggestion {
+  target: string
+  issue: string
+  suggestion: string
+}
+
+export interface CoverLetterReview {
+  status: 'running' | 'done' | 'error'
+  started_at?: string
+  analyzed_at?: string
+  draft_hash?: string
+  error?: string
+  overall_score?: number
+  summary?: string
+  voice_match?: string
+  length_assessment?: string
+  strengths?: string[]
+  covered_priorities?: string[]
+  missed_priorities?: string[]
+  cliches_or_flags?: string[]
+  suggestions?: CoverLetterSuggestion[]
+  references?: string[]
+}
+
+export interface CoverLetterRevisionState {
+  status: 'running' | 'done' | 'error'
+  started_at?: string
+  finished_at?: string
+  instructions?: string
+  error?: string
+}
+
 export interface CoverLetter {
   status: 'running' | 'done' | 'error'
   /** Which step is running — currently always 'writing'. */
   stage?: string
   started_at?: string
   generated_at?: string
+  edited_at?: string
+  revised_at?: string
   error?: string
   markdown?: string
+  /** Snapshot immediately before the last AI revision (powers Diff + Revert). */
+  previous_markdown?: string
+  draft_hash?: string
+  revision_notes?: string
   /** Filenames of uploaded reference cover letters used as voice samples. */
   references?: string[]
   word_count?: number
   /** Hash of the resume the letter was written against — staleness signal. */
   resume_fingerprint?: string | null
+  review?: CoverLetterReview
+  revising?: CoverLetterRevisionState
 }
 
 export interface IntegrityMissingItem {

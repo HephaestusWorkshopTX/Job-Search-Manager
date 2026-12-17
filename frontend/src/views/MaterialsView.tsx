@@ -104,17 +104,21 @@ export function MaterialsView() {
     <div className="flex flex-col gap-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Materials</h2>
-        <div className="flex items-center gap-2">
-          <select
-            value={importKind}
-            onChange={(e) => setImportKind(e.target.value as MaterialKind | 'auto')}
-            className="rounded-lg bg-neutral-900 px-2 py-1.5 text-sm text-neutral-300 outline-none focus:ring-1 focus:ring-sky-500"
-            title="Kind for imported files — Auto sorts each file by name/content"
-          >
-            <option value="auto">Auto-detect</option>
-            <option value="resume">Resumes</option>
-            <option value="cover_letter">Cover letters</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-neutral-400">
+            <span>Import as:</span>
+            <select
+              aria-label="Import document type"
+              value={importKind}
+              onChange={(e) => setImportKind(e.target.value as MaterialKind | 'auto')}
+              className="rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-sm text-neutral-200 outline-none focus:ring-1 focus:ring-sky-500"
+              title="Choose Resume, Cover letter, or Auto-detect before importing files"
+            >
+              <option value="auto">Auto-detect</option>
+              <option value="resume">Resumes</option>
+              <option value="cover_letter">Cover letters</option>
+            </select>
+          </label>
           <input
             ref={fileInput}
             type="file"

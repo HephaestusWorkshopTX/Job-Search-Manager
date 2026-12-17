@@ -260,3 +260,179 @@ class TestCoverLetterExport:
         assert listing.cover_letter["status"] == "done"
         assert listing.cover_letter["references"] == ["Sample_CoverLetter.docx"]
         assert listing.cover_letter["word_count"] == len(_SAMPLE_LETTER.split())
+
+
+class TestCoverLetterReviewAndRevise:
+    def _seed(self, session: Session, markdown: str = _SAMPLE_LETTER) -> JobListing:
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_text=_SOURCE_RESUME,
+            )
+        )
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-rev-1",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-rev-1",
+            description="Lead clinical development timelines, risk registers, and regulatory validation.",
+            status=ListingStatus.SAVED,
+            cover_letter={
+                "status": "done",
+                "markdown": markdown,
+                "draft_hash": cover_mod.draft_hash(markdown),
+                "word_count": len(markdown.split()),
+            },
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+        return listing
+
+    def test_review_stores_structured_feedback_without_mutating_draft(
+        self, session: Session, monkeypatch
+    ) -> None:
+        listing = self._seed(session)
+        review_json = """```json
+        {
+          "overall_score": 84,
+          "summary": "Clear alignment to clinical project leadership.",
+          "voice_match": "Direct and grounded.",
+          "length_assessment": "Concise and well within one page.",
+          "strengths": ["Concrete validation background"],
+          "covered_priorities": ["Risk registers", "Timeline leadership"],
+          "missed_priorities": ["Regulatory submission milestones"],
+          "cliches_or_flags": [],
+          "suggestions": [
+            {
+              "target": "Paragraph 2",
+              "issue": "Could quantify team scope.",
+              "suggestion": "Mention cross-functional clinical software validation scope from Acme Medical Labs."
+            }
+          ]
+        }
+        ```"""
+        monkeypatch.setattr(cover_mod, "chat", lambda *a, **k: review_json)
+
+        cover_mod._run_review(session, listing)
+
+        assert listing.cover_letter["markdown"] == _SAMPLE_LETTER
+        review = listing.cover_letter["review"]
+        assert review["status"] == "done"
+        assert review["overall_score"] == 84
+        assert review["draft_hash"] == cover_mod.draft_hash(_SAMPLE_LETTER)
+        assert review["missed_priorities"] == ["Regulatory submission milestones"]
+        assert len(review["suggestions"]) == 1
+        assert review["suggestions"][0]["target"] == "Paragraph 2"
+
+    def test_review_unparseable_output_preserves_draft(
+        self, session: Session, monkeypatch
+    ) -> None:
+        listing = self._seed(session)
+        monkeypatch.setattr(cover_mod, "chat", lambda *a, **k: "not json at all")
+
+        cover_mod._run_review(session, listing)
+
+        assert listing.cover_letter["markdown"] == _SAMPLE_LETTER
+        assert listing.cover_letter["review"]["status"] == "error"
+
+    def test_revise_preserves_previous_markdown_and_uses_instructions(
+        self, session: Session, monkeypatch
+    ) -> None:
+        listing = self._seed(session)
+        captured: list[str] = []
+
+        def fake_chat(messages, **_kwargs):
+            captured.append(messages[-1]["content"])
+            return (
+                "Dear Sample Health Hiring Team,\n\n"
+                "Revised opening tailored to clinical validation milestones.\n\n"
+                "Sincerely,\nAlex Rivera"
+            )
+
+        monkeypatch.setattr(cover_mod, "chat", fake_chat)
+        cover_mod._run_revise(
+            session,
+            listing,
+            instructions="Keep it crisp and highlight validation milestones.",
+            use_review=True,
+        )
+
+        assert "Keep it crisp and highlight validation milestones." in captured[0]
+        assert listing.cover_letter["previous_markdown"] == _SAMPLE_LETTER.strip()
+        assert "Revised opening" in listing.cover_letter["markdown"]
+        assert listing.cover_letter["revising"]["status"] == "done"
+        assert listing.cover_letter["word_count"] == len(
+            listing.cover_letter["markdown"].split()
+        )
+
+    def test_revise_empty_output_keeps_user_draft_intact(
+        self, session: Session, monkeypatch
+    ) -> None:
+        listing = self._seed(session)
+        monkeypatch.setattr(cover_mod, "chat", lambda *a, **k: "   ")
+
+        cover_mod._run_revise(session, listing, instructions="Tighten opening")
+
+        assert listing.cover_letter["markdown"] == _SAMPLE_LETTER
+        assert listing.cover_letter["revising"]["status"] == "error"
+
+    def test_review_and_revise_endpoints_persist_inline_edits(
+        self, client: TestClient, session: Session, monkeypatch
+    ) -> None:
+        import app.api.listings as listings_api
+
+        listing = self._seed(session)
+        monkeypatch.setattr(listings_api, "llm_available", lambda: True)
+        monkeypatch.setattr(listings_api, "review_cover_letter", lambda _id: None)
+        monkeypatch.setattr(listings_api, "revise_cover_letter", lambda *_a: None)
+
+        edited = "Dear Sample Health Hiring Team,\n\nHand-edited paragraph.\n\nSincerely,\nAlex Rivera"
+        put_resp = client.put(
+            f"/api/listings/{listing.id}/cover-letter", json={"markdown": edited}
+        )
+        assert put_resp.status_code == 200
+        assert put_resp.json()["cover_letter"]["word_count"] == len(edited.split())
+        assert put_resp.json()["cover_letter"]["draft_hash"] == cover_mod.draft_hash(edited)
+
+        edited2 = edited + "\nOne more note."
+        rev_resp = client.post(
+            f"/api/listings/{listing.id}/cover-letter/review",
+            json={"markdown": edited2},
+        )
+        assert rev_resp.status_code == 200
+        body = rev_resp.json()["cover_letter"]
+        assert body["markdown"] == edited2
+        assert body["review"]["status"] == "running"
+
+        polish_resp = client.post(
+            f"/api/listings/{listing.id}/cover-letter/revise",
+            json={"instructions": "Trim last sentence", "use_review": True},
+        )
+        assert polish_resp.status_code == 200
+        assert polish_resp.json()["cover_letter"]["revising"]["status"] == "running"
+        assert polish_resp.json()["cover_letter"]["revising"]["instructions"] == "Trim last sentence"
+
+        empty_listing = JobListing(
+            source="linkedin",
+            external_id="cl-rev-empty",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-rev-empty",
+            status=ListingStatus.SAVED,
+        )
+        session.add(empty_listing)
+        session.commit()
+        session.refresh(empty_listing)
+        assert (
+            client.post(f"/api/listings/{empty_listing.id}/cover-letter/review").status_code
+            == 409
+        )
+        assert (
+            client.post(
+                f"/api/listings/{empty_listing.id}/cover-letter/revise",
+                json={"instructions": "Polish"},
+            ).status_code
+            == 409
+        )
