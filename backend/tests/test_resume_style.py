@@ -336,3 +336,37 @@ class TestLayoutRegressionClasses:
         # Stray decorative '---' between summary and traits is dropped
         hr_blocks = [i for i, b in enumerate(blocks) if b[2].get("role") == "hr"]
         assert len(hr_blocks) == 1  # only the heading's automatic rule
+
+    def test_plain_meta_and_full_entry_subheads_with_dates_and_locations(
+        self, ruleset
+    ) -> None:
+        md = (
+            "# Alex Rivera\n"
+            "alex@example.com\n\n"
+            "### Experience\n\n"
+            "**Principal Systems Engineer**\n"
+            "Acme Medical Labs • Aug 2020 – May 2025 • Austin, TX\n"
+            "- Built validation pipelines\n\n"
+            "**Graduate Research Assistant** • Example University • Chicago, IL • Aug 2017 – May 2018\n"
+            "- Built imaging tools\n\n"
+            "### Education\n\n"
+            "**PhD Systems Engineering** • Example University • Austin, TX • Aug 2018 – May 2025\n"
+            "**BS Biomedical Engineering** • Example Tech • Chicago, IL • Aug 2013 – May 2018\n"
+        )
+        blocks = styled_blocks(md, ruleset)
+        by_substr = {
+            sub: next(p for _k, t, p in blocks if sub in t)
+            for sub in (
+                "Principal Systems Engineer",
+                "Acme Medical Labs",
+                "Graduate Research Assistant",
+                "PhD Systems Engineering",
+            )
+        }
+        assert by_substr["Principal Systems Engineer"]["role"] == "job_title"
+        assert by_substr["Acme Medical Labs"]["role"] == "meta"
+        assert by_substr["Graduate Research Assistant"]["role"] == "subhead"
+        assert by_substr["Graduate Research Assistant"].get("keep_next") is True
+        assert by_substr["PhD Systems Engineering"]["role"] == "subhead"
+        # Education entry not followed by a bullet does not chain keep_next
+        assert by_substr["PhD Systems Engineering"].get("keep_next") is None

@@ -741,6 +741,30 @@ def _strip_outer_italic(text: str) -> str:
     return t[1:-1].strip() if _is_italic_only(t) else text
 
 
+def _looks_md_meta(text: str) -> bool:
+    """Line following a job title that looks like 'Org • Dates • City'
+    (italicized, plain, or with bold org prefix)."""
+    t = text.strip()
+    if not t or _is_bold_only(t):
+        return False
+    if _is_italic_only(t):
+        return True
+    plain = _strip_markup(t)
+    return len(plain) <= 130 and ("•" in plain or "|" in plain)
+
+
+def _looks_md_entry_subhead(text: str) -> bool:
+    """Single-line role/community/education entry carrying bold title +
+    meta separators, e.g. '**Role** • Org • City, ST • 2020 – 2024'."""
+    t = text.strip()
+    plain = _strip_markup(t)
+    if not plain or len(plain) > 150:
+        return False
+    if t.startswith("**") and ("•" in plain or "|" in plain):
+        return True
+    return _all_bold_marker(t) and len(plain) <= 48
+
+
 def _with_spacing(spec: RoleSpec | None, **overrides: str) -> dict:
     base = dict((spec.spacing if spec is not None else None) or {})
     base.update(overrides)
@@ -875,6 +899,7 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
             role = "col_item" if _in_cols(blocks, idx) else "bullet"
         else:
             # body
+            nxt_blk = None
             if _HR_TOKEN_RE.match(text.strip()) or text.strip() == "{hr}":
                 # When the master template already places rules under
                 # section headings automatically, skip decorative
@@ -897,15 +922,15 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                     role = "skills_value"
             else:
                 npos = pos_of.get(idx)
-                nxt = (
+                nxt_blk = (
                     blocks[content_idx[npos + 1]]
                     if npos is not None and npos + 1 < len(content_idx)
                     else None
                 )
                 if _is_bold_only(text):
-                    if nxt is not None and (
-                        nxt[0] == "body"
-                        and _is_italic_only(nxt[1])
+                    if nxt_blk is not None and (
+                        nxt_blk[0] == "body"
+                        and _looks_md_meta(nxt_blk[1])
                     ):
                         role = "job_title"
                     else:
@@ -914,13 +939,9 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                 elif _is_italic_only(text):
                     role = "meta" if prev_role == "job_title" else "subhead"
                     emit_text = _strip_outer_italic(text)
-                elif (
-                    prev_role == "job_title"
-                    and "•" in text
-                    and not _is_bold_only(text)
-                ):
+                elif prev_role == "job_title" and _looks_md_meta(text):
                     role = "meta"
-                elif _all_bold_marker(text) and len(_strip_markup(text)) <= 48:
+                elif _looks_md_entry_subhead(text):
                     role = "subhead"
                 else:
                     role = "body"
@@ -939,8 +960,17 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
             if "spacing" not in emit_props and not has_before:
                 emit_props["spacing"] = _with_spacing(sub_spec, before="40")
 
-        if role in ("section", "job_title", "subhead", "skills_label", "hr"):
+        if role in ("section", "job_title", "skills_label", "hr"):
             emit_props["keep_next"] = True
+        elif role == "subhead":
+            npos_k = pos_of.get(idx)
+            nxt_k = (
+                blocks[content_idx[npos_k + 1]]
+                if npos_k is not None and npos_k + 1 < len(content_idx)
+                else None
+            )
+            if nxt_k is not None and nxt_k[0] == "bullet":
+                emit_props["keep_next"] = True
 
         if role is not None:
             emit_props["role"] = role

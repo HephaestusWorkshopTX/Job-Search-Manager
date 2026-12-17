@@ -28,9 +28,13 @@ Rules:
 - Keep my real name and contact info from the resume header unchanged —
   the phone, email, links, and location lines must appear verbatim
   directly under my name.
-- Preserve my resume's section structure, ordering, and level of detail
-  unless an approved change (targeted or structural) explicitly calls
-  for a different arrangement.
+- Keep every employer, organization, university/institution name,
+  city/state location, and employment/education date range verbatim from
+  my resume — never omit dates, locations, employers, or schools when
+  tailoring or tightening.
+- Preserve my resume's exact section headings, structure, ordering, and
+  level of detail unless an approved change (targeted or structural)
+  explicitly calls for a different arrangement.
 - Mimic the voice of my existing resume exactly: reuse its phrasing
   patterns, bullet style, tense, formatting conventions, and level of
   formulation. If my bullets follow a pattern (e.g. "accomplished X,
