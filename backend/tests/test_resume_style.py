@@ -370,3 +370,54 @@ class TestLayoutRegressionClasses:
         assert by_substr["PhD Systems Engineering"]["role"] == "subhead"
         # Education entry not followed by a bullet does not chain keep_next
         assert by_substr["PhD Systems Engineering"].get("keep_next") is None
+
+    def test_plain_text_headings_titles_and_skills_without_markdown_markers(
+        self, ruleset
+    ) -> None:
+        md = (
+            "Alex Rivera\n"
+            "Biomedical Engineer | Software Engineer\n"
+            "(555) 014-8920 | alex@example.com | Denver Metro Area\n"
+            "PROFESSIONAL SUMMARY\n"
+            "Systems engineer with ten years of applied experience.\n\n"
+            "PROFESSIONAL EXPERIENCE\n"
+            "Principal Engineer\n"
+            "Acme Medical Labs • Aug 2020 – May 2025 • Austin, TX\n"
+            "Leadership\n"
+            "- Led cross-functional project plans\n\n"
+            "EDUCATION\n"
+            "MS Computer Science • Example Tech • Chicago, IL • Aug 2015 – May 2018\n\n"
+            "SKILLS\n"
+            "Technical Writing, Project Management & Regulatory\n"
+            "Requirements Specifications, Risk Registers, Validation Readiness\n"
+            "Publications\n"
+            "3 peer-reviewed publications -> portfolio.example/alex\n"
+        )
+        blocks = styled_blocks(md, ruleset)
+        by_substr = {
+            sub: next(p for _k, t, p in blocks if sub in t)
+            for sub in (
+                "Alex Rivera",
+                "PROFESSIONAL SUMMARY",
+                "PROFESSIONAL EXPERIENCE",
+                "Principal Engineer",
+                "Acme Medical Labs",
+                "Leadership",
+                "MS Computer Science",
+                "Technical Writing, Project Management",
+                "Requirements Specifications",
+                "Publications",
+                "3 peer-reviewed publications",
+            )
+        }
+        assert by_substr["Alex Rivera"]["role"] == "name"
+        assert by_substr["PROFESSIONAL SUMMARY"]["role"] == "section"
+        assert by_substr["PROFESSIONAL EXPERIENCE"]["role"] == "section"
+        assert by_substr["Principal Engineer"]["role"] == "job_title"
+        assert by_substr["Acme Medical Labs"]["role"] == "meta"
+        assert by_substr["Leadership"]["role"] == "subhead"
+        assert by_substr["MS Computer Science"]["role"] == "subhead"
+        assert by_substr["Technical Writing, Project Management"]["role"] == "skills_label"
+        assert by_substr["Requirements Specifications"]["role"] == "skills_value"
+        assert by_substr["Publications"]["role"] == "skills_label"
+        assert by_substr["3 peer-reviewed publications"]["role"] == "skills_value"

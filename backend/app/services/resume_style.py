@@ -624,6 +624,20 @@ _CONTACT_LIKE_RE = re.compile(
     r"[\w-]+\.(?:com|ee|io|dev|me|org)/\S+",
     re.I,
 )
+_ALL_CAPS_SECTION_RE = re.compile(r"^[A-Z][A-Z0-9 &/'-]{2,47}$")
+_DATE_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+
+
+def _is_plain_section_heading(line: str) -> bool:
+    """Short ALL-CAPS standalone section heading without '#' prefix,
+    e.g. 'PROFESSIONAL EXPERIENCE', 'EDUCATION', 'SKILLS'."""
+    s = line.strip()
+    if not s or len(s) > 48 or len(s.split()) > 6:
+        return False
+    if any(ch in s for ch in (",", "|", "•", ".", ":", ";")):
+        return False
+    letters = [c for c in s if c.isalpha()]
+    return len(letters) >= 4 and bool(_ALL_CAPS_SECTION_RE.match(s))
 
 
 def _is_table_sep(line: str) -> bool:
@@ -665,6 +679,18 @@ def _md_blocks_with_extras(md_text: str):
         if re.match(r"^#{2,6}\s", stripped):
             seen_section = True
             past_header = True
+        elif (
+            not stripped.startswith(("#", "-", "*", "•", "|", ":::"))
+            and _is_plain_section_heading(stripped)
+        ):
+            # Normalize bare ALL-CAPS section headings ('SKILLS',
+            # 'PROFESSIONAL EXPERIENCE') so _md_blocks recognizes the
+            # header boundary and yields kind='heading'.
+            seen_section = True
+            past_header = True
+            pending.append(f"## {stripped}")
+            i += 1
+            continue
         # Markdown table: header row, separator, body rows.
         if (
             stripped.startswith("|")
@@ -913,11 +939,17 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                 emit_props.update(_hr_props(ruleset))
             elif in_skills:
                 plain = _strip_markup(text)
-                if _is_bold_only(text) or (
-                    len(plain) <= 48 and not _is_italic_only(text)
-                ):
+                if _is_bold_only(text):
                     role = "skills_label"
                     emit_text = _strip_outer_bold(text)
+                elif prev_role == "skills_label":
+                    role = "skills_value"
+                elif (
+                    len(plain) <= 60
+                    and plain.count(",") <= 1
+                    and not _is_italic_only(text)
+                ):
+                    role = "skills_label"
                 else:
                     role = "skills_value"
             else:
@@ -927,21 +959,42 @@ def styled_blocks(md_text: str, ruleset: Ruleset) -> list[tuple]:
                     if npos is not None and npos + 1 < len(content_idx)
                     else None
                 )
+                plain = _strip_markup(text)
+                next_is_meta = (
+                    nxt_blk is not None
+                    and nxt_blk[0] == "body"
+                    and _looks_md_meta(nxt_blk[1])
+                )
+                next_is_bullet = nxt_blk is not None and nxt_blk[0] == "bullet"
                 if _is_bold_only(text):
-                    if nxt_blk is not None and (
-                        nxt_blk[0] == "body"
-                        and _looks_md_meta(nxt_blk[1])
-                    ):
-                        role = "job_title"
-                    else:
-                        role = "subhead"
+                    role = "job_title" if next_is_meta else "subhead"
                     emit_text = _strip_outer_bold(text)
                 elif _is_italic_only(text):
                     role = "meta" if prev_role == "job_title" else "subhead"
                     emit_text = _strip_outer_italic(text)
                 elif prev_role == "job_title" and _looks_md_meta(text):
                     role = "meta"
+                elif (
+                    next_is_meta
+                    and len(plain) <= 95
+                    and "•" not in plain
+                    and "|" not in plain
+                    and not plain.endswith(".")
+                ):
+                    role = "job_title"
                 elif _looks_md_entry_subhead(text):
+                    role = "subhead"
+                elif (
+                    next_is_bullet
+                    and len(plain) <= 140
+                    and not plain.endswith(".")
+                ):
+                    role = "subhead"
+                elif (
+                    len(plain) <= 140
+                    and ("•" in plain or "|" in plain)
+                    and _DATE_YEAR_RE.search(plain)
+                ):
                     role = "subhead"
                 else:
                     role = "body"
