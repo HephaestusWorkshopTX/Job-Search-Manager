@@ -111,6 +111,11 @@ describe('CoverLetterPanel', () => {
     )
 
     expect(screen.getByText('86/100')).toBeInTheDocument()
+    // Drawer starts closed with summary visible and detailed edits hidden
+    expect(screen.getByText('Strong clinical focus with clear voice.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '+ Revision note' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Draft analysis/i }))
     fireEvent.click(screen.getByRole('button', { name: '+ Revision note' }))
     const notesBox = screen.getByLabelText('Revision instructions (optional)') as HTMLTextAreaElement
     expect(notesBox.value).toContain('Paragraph 2: Mention cross-functional team coordination.')
@@ -195,7 +200,8 @@ describe('CoverLetterPanel', () => {
       />,
     )
 
-    // Click the "I didn't do this" button inside the review card's missed priority ("Budget tracking")
+    // Open the Draft analysis drawer, then click "I didn't do this" on missed priority ("Budget tracking")
+    fireEvent.click(screen.getByRole('button', { name: /Draft analysis/i }))
     const flagButtons = screen.getAllByRole('button', { name: "I didn't do this" })
     // Button 0 is top toolbar, button 1 is covered_priorities, button 2 is missed_priorities ("Budget tracking")
     fireEvent.click(flagButtons[2])
@@ -245,5 +251,119 @@ describe('CoverLetterPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Raw .md' }))
     expect(screen.getByRole('button', { name: 'Copy all' })).toBeInTheDocument()
+  })
+
+  it('starts with Show changes off, then turns it on when a fresh AI revision lands', () => {
+    const { rerender } = render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('switch', { name: 'Show changes' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    )
+
+    const revised: JobListing = {
+      ...BASE_LISTING,
+      cover_letter: {
+        ...BASE_LISTING.cover_letter!,
+        markdown: 'Dear Sample Health Hiring Team,\n\nRevised draft paragraph.\n\nSincerely,\nAlex Rivera',
+        revised_at: '2026-12-18T15:00:00Z',
+      },
+    }
+
+    rerender(
+      <CoverLetterPanel
+        listing={revised}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('switch', { name: 'Show changes' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: /Full diff/i })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
+  it('closes the Draft analysis drawer when a revision lands and re-opens on Re-analyze draft', async () => {
+    const reviewSpy = vi.spyOn(api, 'reviewCoverLetter').mockResolvedValue(BASE_LISTING)
+
+    const { rerender } = render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    const drawerBtn = screen.getByRole('button', { name: /Draft analysis/i })
+    expect(drawerBtn).toHaveAttribute('aria-expanded', 'false')
+
+    // User opens the drawer to inspect suggestions
+    fireEvent.click(drawerBtn)
+    expect(drawerBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: '+ Revision note' })).toBeInTheDocument()
+
+    // Revision arrives → drawer automatically closes so the fresh draft leads
+    const revised: JobListing = {
+      ...BASE_LISTING,
+      cover_letter: {
+        ...BASE_LISTING.cover_letter!,
+        markdown: 'Dear Sample Health Hiring Team,\n\nPolished draft.\n\nSincerely,\nAlex Rivera',
+        revised_at: '2026-12-18T15:06:00Z',
+      },
+    }
+    rerender(
+      <CoverLetterPanel
+        listing={revised}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /Draft analysis/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(screen.queryByRole('button', { name: '+ Revision note' })).not.toBeInTheDocument()
+
+    // Clicking Re-analyze draft re-opens the drawer
+    fireEvent.click(screen.getByRole('button', { name: 'Re-analyze draft' }))
+    await waitFor(() => {
+      expect(reviewSpy).toHaveBeenCalledWith(42, undefined, true)
+    })
+    expect(screen.getByRole('button', { name: /Draft analysis/i })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
   })
 })

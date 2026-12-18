@@ -49,6 +49,7 @@ export function CoverLetterPanel({
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null)
   const [view, setView] = useState<LetterView>('preview')
   const [showDiff, setShowDiff] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [showRevise, setShowRevise] = useState(false)
   const [showStyleRules, setShowStyleRules] = useState(false)
@@ -85,17 +86,45 @@ export function CoverLetterPanel({
     }
   }, [])
 
-  // Automatically reveal the word-level Diff whenever a fresh AI revision lands.
+  // Reveal Show changes and collapse the analysis drawer whenever a fresh AI
+  // revision or re-generation replaces a prior draft, while keeping Show changes
+  // off by default when simply opening an existing draft.
   const [lastRevisedAt, setLastRevisedAt] = useState<string | undefined>(
     coverLetter?.revised_at,
   )
-  if (coverLetter?.revised_at && coverLetter.revised_at !== lastRevisedAt) {
-    setLastRevisedAt(coverLetter.revised_at)
-    if (coverLetter.previous_markdown || (coverLetter.history?.length ?? 0) > 0) {
-      setSelectedHistoryId(coverLetter.history?.[0]?.id ?? null)
+  const [lastGeneratedAt, setLastGeneratedAt] = useState<string | undefined>(
+    coverLetter?.generated_at,
+  )
+  const revisedLanded = Boolean(
+    coverLetter?.revised_at && coverLetter.revised_at !== lastRevisedAt,
+  )
+  const regeneratedLanded = Boolean(
+    coverLetter?.status === 'done' &&
+      coverLetter.generated_at &&
+      coverLetter.generated_at !== lastGeneratedAt,
+  )
+  if (revisedLanded || regeneratedLanded) {
+    if (revisedLanded) setLastRevisedAt(coverLetter?.revised_at)
+    if (regeneratedLanded) setLastGeneratedAt(coverLetter?.generated_at)
+    setReviewOpen(false)
+    if (coverLetter?.previous_markdown || (coverLetter?.history?.length ?? 0) > 0) {
+      setSelectedHistoryId(coverLetter?.history?.[0]?.id ?? null)
       setView('preview')
       setShowDiff(true)
     }
+  }
+
+  // Open the analysis drawer automatically when a fresh analysis finishes.
+  const [lastAnalyzedAt, setLastAnalyzedAt] = useState<string | undefined>(
+    coverLetter?.review?.analyzed_at,
+  )
+  if (
+    coverLetter?.review?.status === 'done' &&
+    coverLetter.review.analyzed_at &&
+    coverLetter.review.analyzed_at !== lastAnalyzedAt
+  ) {
+    setLastAnalyzedAt(coverLetter.review.analyzed_at)
+    setReviewOpen(true)
   }
 
   const history = coverLetter?.history ?? []
@@ -147,6 +176,7 @@ export function CoverLetterPanel({
 
   const runReview = async (inlineMarkdown?: string) => {
     setLocalBusy('review')
+    setReviewOpen(true)
     onError(null)
     setSaveFeedback(null)
     try {
@@ -185,6 +215,7 @@ export function CoverLetterPanel({
       onListingUpdated(updated)
       setEditing(false)
       setShowRevise(false)
+      setReviewOpen(false)
     } catch (e) {
       onError(e instanceof Error ? e.message : 'cover letter revision failed')
     } finally {
@@ -591,6 +622,8 @@ export function CoverLetterPanel({
             <CoverLetterReviewCard
               review={coverLetter.review}
               stale={reviewStale}
+              open={reviewOpen}
+              onToggleOpen={() => setReviewOpen((v) => !v)}
               elapsedSeconds={elapsed(coverLetter.review.started_at)}
               onUseSuggestion={appendRevisionNote}
               onApplyAllWithAi={() =>

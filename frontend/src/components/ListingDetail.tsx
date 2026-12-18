@@ -56,7 +56,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [resumeDraft, setResumeDraft] = useState('')
   const [resumeSaving, setResumeSaving] = useState(false)
   const [resumeView, setResumeView] = useState<'preview' | 'raw'>('preview')
-  const [showResumeDiff, setShowResumeDiff] = useState(true)
+  const [showResumeDiff, setShowResumeDiff] = useState(false)
   const [copied, setCopied] = useState(false)
   const [editingMeta, setEditingMeta] = useState(false)
   const [metaDraft, setMetaDraft] = useState({ title: '', company: '', url: '', location: '' })
@@ -95,6 +95,21 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const coverStale =
     coverLetter?.status === 'done' &&
     resumeArtifactStale(coverLetter.resume_fingerprint, resumeFp)
+
+  // Automatically reveal Show changes when a newly tailored/revised resume lands,
+  // while keeping it off by default when opening an already-generated resume.
+  const [lastDoneResumeAt, setLastDoneResumeAt] = useState<string | undefined>(
+    tailored?.status === 'done' ? tailored.generated_at : undefined,
+  )
+  if (
+    tailored?.status === 'done' &&
+    tailored.generated_at &&
+    tailored.generated_at !== lastDoneResumeAt
+  ) {
+    setLastDoneResumeAt(tailored.generated_at)
+    setResumeView('preview')
+    setShowResumeDiff(true)
+  }
 
   // Seed edit drafts when a new plan lands (keyed by generation time so
   // re-planning resets unchecked/edited state). Structural ids (s*) and
