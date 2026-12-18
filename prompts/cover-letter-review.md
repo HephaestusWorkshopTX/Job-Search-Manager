@@ -27,14 +27,21 @@ Return ONLY a single valid JSON object (no markdown fences, no commentary outsid
 }
 
 Rules:
-- `overall_score` is an integer 0–100 (be honest and calibrated: penalize stiff corporate AI-speak that doesn't match the candidate's real writing voice!).
-- NEVER suggest inventing credentials, projects, tools, or numbers not present in the resume.
-- Only list items in `missed_priorities` when the candidate's resume actually has truthful evidence to address them (or note briefly if it's a true gap).
+- `overall_score` is an integer 0–100 (be honest and calibrated: heavily penalize ANY overstated, stretched, or invented claim not backed by the resume, or stiff corporate AI-speak that doesn't match the candidate's real voice!).
+- **Fact-check every concrete claim**: Compare each claim in the draft against the Candidate Resume and the Do Not Claim list below. Flag ANY unsupported, exaggerated, or forbidden claim in `cliches_or_flags` (prefix with `Overstatement: ...` or `Unsupported claim: ...`) and propose a strictly truthful replacement in `suggestions`.
+- NEVER suggest claiming anything listed under Do Not Claim / Skills Candidate Does Not Have, or inventing credentials, projects, tools, or numbers not present in the resume.
+- Only list items in `missed_priorities` when the candidate's resume actually has truthful evidence to address them (skip requirements listed under Do Not Claim).
 - Keep lists concise and actionable (2–5 items per list; 2–5 suggestions).
 - If there are no clichés or flags, return an empty list `[]`.
 
+Do Not Claim / Skills Candidate Explicitly Does Not Have (NEVER suggest claiming these; flag immediately if the draft claims or implies any):
+{do_not_claim}
+
 Candidate's Standing Style Rules:
 {style_rules}
+
+Preliminary Match & Skill Match Report (use Verified Matches to check coverage, and flag if the draft claims any Missing Requirement):
+{match_context}
 
 Current cover letter draft:
 {draft_text}

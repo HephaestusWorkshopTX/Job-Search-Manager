@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import type { JobListing } from '../types'
+import { CoverLetterDisclaimers } from './CoverLetterDisclaimers'
 import { CoverLetterHistoryBar } from './CoverLetterHistoryBar'
 import { CoverLetterReviewCard } from './CoverLetterReviewCard'
 import { CoverLetterStyleRules } from './CoverLetterStyleRules'
@@ -23,6 +24,22 @@ type LetterView = 'preview' | 'diff' | 'raw'
 const COVER_STAGES: Record<string, string> = {
   studying_voice: 'Studying your writing voice from reference letters…',
   writing: 'Writing cover letter in your voice…',
+}
+
+const SALUTATION_OR_CLOSING_RE =
+  /^(?:dear\b|to whom it may concern\b|sincerely|all the best|best regards|warm regards|respectfully|kind regards|best)[,.!]?/i
+
+function splitLetterParagraphs(markdown: string): string[] {
+  return markdown
+    .split(/\n\s*\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+}
+
+function isBodyParagraph(paragraph: string, index: number, total: number): boolean {
+  if (index === 0 && SALUTATION_OR_CLOSING_RE.test(paragraph)) return false
+  if (index === total - 1 && paragraph.length < 100) return false
+  return paragraph.length >= 40
 }
 
 export function CoverLetterPanel({
@@ -50,6 +67,10 @@ export function CoverLetterPanel({
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [showRevise, setShowRevise] = useState(false)
   const [showStyleRules, setShowStyleRules] = useState(false)
+  const [showDidntDo, setShowDidntDo] = useState(false)
+  const [didntDoDraft, setDidntDoDraft] = useState('')
+  const [missingSkills, setMissingSkills] = useState<string[]>([])
+  const [missingBusy, setMissingBusy] = useState(false)
   const [showVoiceProfile, setShowVoiceProfile] = useState(false)
   const [styleRules, setStyleRules] = useState<string[]>([])
   const [ruleBusy, setRuleBusy] = useState(false)
@@ -66,7 +87,10 @@ export function CoverLetterPanel({
     api
       .getProfile()
       .then((p) => {
-        if (live) setStyleRules(p?.cover_letter_style_rules ?? [])
+        if (live) {
+          setStyleRules(p?.cover_letter_style_rules ?? [])
+          setMissingSkills(p?.missing_skills ?? [])
+        }
       })
       .catch(() => {
         // Non-fatal — style rules simply start empty.
@@ -254,6 +278,57 @@ export function CoverLetterPanel({
     }
   }
 
+  const openDidntDoWith = (seedText?: string) => {
+    const selected =
+      typeof window !== 'undefined'
+        ? window.getSelection()?.toString().trim() ?? ''
+        : ''
+    const chosen = selected.length >= 3 ? selected : (seedText ?? '').trim()
+    if (chosen) {
+      setDidntDoDraft(chosen.slice(0, 220))
+    }
+    setShowDidntDo(true)
+  }
+
+  const saveMissingSkill = async (phrase: string) => {
+    setMissingBusy(true)
+    onError(null)
+    try {
+      const res = await api.addMissingSkill(phrase)
+      setMissingSkills(res.missing_skills)
+      setSaveFeedback(
+        `Saved "${phrase}" to Profile ("Skills you don't have") — future cover letters and resumes won't claim it.`,
+      )
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'failed to save skill')
+      throw e
+    } finally {
+      setMissingBusy(false)
+    }
+  }
+
+  const saveMissingSkillAndFixDraft = async (phrase: string) => {
+    await saveMissingSkill(phrase)
+    await runRevise({
+      customNotes: `I did NOT do this — remove or rewrite any claim/implication of: "${phrase}". Keep only strictly truthful, verifiable experience from my resume.`,
+      includeReview: false,
+    })
+    setShowDidntDo(false)
+  }
+
+  const removeMissingSkill = async (phrase: string) => {
+    setMissingBusy(true)
+    onError(null)
+    try {
+      const res = await api.removeMissingSkill(phrase)
+      setMissingSkills(res.missing_skills)
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'failed to remove skill')
+    } finally {
+      setMissingBusy(false)
+    }
+  }
+
   const copyMarkdown = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text)
@@ -335,15 +410,45 @@ export function CoverLetterPanel({
           </>
         )}
 
-        <button
-          type="button"
-          onClick={() => setShowStyleRules((v) => !v)}
-          aria-expanded={showStyleRules}
-          className="ml-auto rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
-        >
-          Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
-        </button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (showDidntDo) {
+                setShowDidntDo(false)
+              } else {
+                openDidntDoWith()
+              }
+            }}
+            aria-expanded={showDidntDo}
+            className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
+          >
+            I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowStyleRules((v) => !v)}
+            aria-expanded={showStyleRules}
+            className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+          >
+            Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
+          </button>
+        </div>
       </div>
+
+      {showDidntDo && (
+        <CoverLetterDisclaimers
+          missingSkills={missingSkills}
+          draftClaim={didntDoDraft}
+          onDraftClaimChange={setDidntDoDraft}
+          busy={missingBusy || anyCoverBusy || localBusy !== null}
+          canRevise={Boolean(coverLetter?.status === 'done' && coverLetter.markdown)}
+          onSaveOnly={saveMissingSkill}
+          onSaveAndFixDraft={saveMissingSkillAndFixDraft}
+          onRemove={removeMissingSkill}
+          onClose={() => setShowDidntDo(false)}
+        />
+      )}
 
       {showStyleRules && (
         <CoverLetterStyleRules
@@ -472,6 +577,7 @@ export function CoverLetterPanel({
               onApplyAllWithAi={() =>
                 void runRevise({ customNotes: instructions, includeReview: true })
               }
+              onFlagDidntDo={(phrase) => openDidntDoWith(phrase)}
               revising={revisingRunning || localBusy === 'revise'}
             />
           )}
@@ -606,6 +712,11 @@ export function CoverLetterPanel({
                 {coverLetter.references.length === 1 ? '' : 's'}
               </span>
             )}
+            {coverLetter.used_match_report && (
+              <span className="rounded-full bg-sky-950/70 px-2 py-0.5 text-sky-300">
+                Grounded in match report
+              </span>
+            )}
             {coverLetter.voice_profile && (
               <button
                 type="button"
@@ -688,8 +799,29 @@ export function CoverLetterPanel({
               {coverLetter.markdown}
             </pre>
           ) : (
-            <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-5">
-              {renderMarkdown(coverLetter.markdown)}
+            <div className="flex flex-col gap-3 rounded-lg border border-neutral-800 bg-neutral-950 p-5">
+              {(() => {
+                const paras = splitLetterParagraphs(coverLetter.markdown)
+                return paras.map((para, idx) => (
+                  <div
+                    key={idx}
+                    className="group relative rounded-md transition-colors hover:bg-neutral-900/60"
+                  >
+                    <div className="pr-2">{renderMarkdown(para)}</div>
+                    {isBodyParagraph(para, idx, paras.length) && (
+                      <div className="mt-1 flex justify-end opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <button
+                          type="button"
+                          onClick={() => openDidntDoWith(para)}
+                          className="rounded border border-amber-900/60 bg-amber-950/30 px-2 py-0.5 text-[11px] text-amber-300 transition-colors hover:border-amber-700 hover:bg-amber-950/70"
+                        >
+                          I didn&apos;t do this
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              })()}
             </div>
           )}
 

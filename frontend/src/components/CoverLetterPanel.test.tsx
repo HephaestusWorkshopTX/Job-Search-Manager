@@ -173,4 +173,47 @@ describe('CoverLetterPanel', () => {
       expect(restoreSpy).toHaveBeenCalledWith(42, 'snap-1')
     })
   })
+
+  it('flags overstated claim via I didnt do this, saves to missing_skills, and revises draft', async () => {
+    const addMissingSpy = vi
+      .spyOn(api, 'addMissingSkill')
+      .mockResolvedValue({ missing_skills: ['Budget tracking'] })
+    const reviseSpy = vi
+      .spyOn(api, 'reviseCoverLetter')
+      .mockResolvedValue(BASE_LISTING)
+
+    render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    // Click the "I didn't do this" button inside the review card's missed priority ("Budget tracking")
+    const flagButtons = screen.getAllByRole('button', { name: "I didn't do this" })
+    // Button 0 is top toolbar, button 1 is covered_priorities, button 2 is missed_priorities ("Budget tracking")
+    fireEvent.click(flagButtons[2])
+
+    const input = screen.getByLabelText("Claim or skill I didn't do") as HTMLInputElement
+    expect(input.value).toBe('Budget tracking')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & remove from draft' }))
+    await waitFor(() => {
+      expect(addMissingSpy).toHaveBeenCalledWith('Budget tracking')
+      expect(reviseSpy).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({
+          instructions: expect.stringContaining('Budget tracking'),
+          use_review: false,
+        }),
+        true,
+      )
+    })
+  })
 })

@@ -14,6 +14,7 @@ import httpx
 
 from app.services.jobsources.base import REQUEST_TIMEOUT
 from app.services.jobsources.htmltext import html_to_text
+from app.services.jobsources.jobtext import clean_job_description
 
 _UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -21,6 +22,10 @@ _UA = (
 )
 _MAX_CHARS = 80_000
 _LINKEDIN_JOB_RE = re.compile(r"linkedin\.com/(?:jobs/view|jobs)/(\d+)")
+_LINKEDIN_MARKUP_RE = re.compile(
+    r'<div[^>]+class="[^"]*show-more-less-html__markup[^"]*"[^>]*>(.*?)</div>',
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def _client() -> httpx.Client:
@@ -52,7 +57,12 @@ def fetch_posting_text(url: str | None) -> str | None:
             with _client() as client:
                 response = client.get(target)
                 response.raise_for_status()
-                text = html_to_text(response.text)
+                raw_html = response.text
+                if _LINKEDIN_JOB_RE.search(url):
+                    markup = _LINKEDIN_MARKUP_RE.search(raw_html)
+                    if markup:
+                        raw_html = markup.group(1)
+                text = clean_job_description(html_to_text(raw_html))
         except Exception:
             text = ""
         if text:

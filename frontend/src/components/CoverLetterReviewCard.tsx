@@ -6,6 +6,7 @@ interface CoverLetterReviewCardProps {
   elapsedSeconds: number | null
   onUseSuggestion: (note: string) => void
   onApplyAllWithAi: () => void
+  onFlagDidntDo?: (phrase: string) => void
   revising: boolean
 }
 
@@ -21,6 +22,7 @@ export function CoverLetterReviewCard({
   elapsedSeconds,
   onUseSuggestion,
   onApplyAllWithAi,
+  onFlagDidntDo,
   revising,
 }: CoverLetterReviewCardProps) {
   if (review.status === 'running') {
@@ -109,9 +111,20 @@ export function CoverLetterReviewCard({
             <div className="font-medium text-emerald-300">Working well</div>
             <ul className="flex flex-col gap-1 text-neutral-300">
               {covered.map((item, idx) => (
-                <li key={`cov-${idx}`} className="flex gap-1.5">
-                  <span className="select-none text-emerald-400">✓</span>
-                  <span>{item}</span>
+                <li key={`cov-${idx}`} className="flex items-start justify-between gap-1.5">
+                  <span className="flex gap-1.5">
+                    <span className="select-none text-emerald-400">✓</span>
+                    <span>{item}</span>
+                  </span>
+                  {onFlagDidntDo && (
+                    <button
+                      type="button"
+                      onClick={() => onFlagDidntDo(item)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-amber-400/80 transition-colors hover:bg-amber-950/60 hover:text-amber-200"
+                    >
+                      I didn&apos;t do this
+                    </button>
+                  )}
                 </li>
               ))}
               {strengths.map((item, idx) => (
@@ -129,9 +142,20 @@ export function CoverLetterReviewCard({
             <div className="font-medium text-amber-300">Gaps &amp; phrasing flags</div>
             <ul className="flex flex-col gap-1 text-neutral-300">
               {missed.map((item, idx) => (
-                <li key={`miss-${idx}`} className="flex gap-1.5">
-                  <span className="select-none text-amber-400">△</span>
-                  <span>{item}</span>
+                <li key={`miss-${idx}`} className="flex items-start justify-between gap-1.5">
+                  <span className="flex gap-1.5">
+                    <span className="select-none text-amber-400">△</span>
+                    <span>{item}</span>
+                  </span>
+                  {onFlagDidntDo && (
+                    <button
+                      type="button"
+                      onClick={() => onFlagDidntDo(item)}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-amber-400/80 transition-colors hover:bg-amber-950/60 hover:text-amber-200"
+                    >
+                      I didn&apos;t do this
+                    </button>
+                  )}
                 </li>
               ))}
               {flags.map((item, idx) => (
@@ -161,15 +185,26 @@ export function CoverLetterReviewCard({
                     <p className="text-neutral-200">{s.suggestion}</p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUseSuggestion(`${s.target}: ${s.suggestion || s.issue}`)
-                  }
-                  className="shrink-0 rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400"
-                >
-                  + Revision note
-                </button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {onFlagDidntDo && (
+                    <button
+                      type="button"
+                      onClick={() => onFlagDidntDo(s.suggestion || s.issue)}
+                      className="rounded border border-amber-900/70 px-2 py-1 text-xs text-amber-300 transition-colors hover:bg-amber-950/60"
+                    >
+                      I didn&apos;t do this
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUseSuggestion(`${s.target}: ${s.suggestion || s.issue}`)
+                    }
+                    className="rounded border border-neutral-700 px-2 py-1 text-xs text-neutral-300 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400"
+                  >
+                    + Revision note
+                  </button>
+                </div>
               </li>
             ))}
           </ul>

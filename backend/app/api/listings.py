@@ -45,7 +45,7 @@ from app.services.ai.tailor import apply_tailored_resume, generate_tailored_resu
 from app.services.jobsources.base import JobPosting, make_client
 from app.services.jobsources.feedback import FeedbackIndex
 from app.services.jobsources.fetch_page import fetch_posting_text
-from app.services.jobsources.jobtext import core_text
+from app.services.jobsources.jobtext import clean_job_description, core_text
 from app.services.jobsources.poller import (
     PollStats,
     poll_all,
@@ -155,6 +155,8 @@ def _listing_read(
     pair_map: dict[tuple[str, str], int],
 ) -> JobListingRead:
     read = JobListingRead.model_validate(listing)
+    if read.description:
+        read.description = clean_job_description(read.description)
     read.already_in_pipeline = _already_in_pipeline(listing, url_map, pair_map)
     return read
 
@@ -472,7 +474,7 @@ def _enrich_worker() -> None:
                     try:
                         text = _describe_listing(listing, orgs, client)
                         if text:
-                            listing.description = text[:20000]
+                            listing.description = clean_job_description(text)[:20000]
                             if listing.salary_min is None:
                                 sal = extract_salary(text)
                                 if sal is not None:

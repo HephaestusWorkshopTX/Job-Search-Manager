@@ -240,11 +240,32 @@ def _length_limit(session: Session, field: str, default: str) -> str:
     return value or default
 
 
+def format_do_not_claim(profile: UserProfile | None) -> str:
+    """Format `profile.missing_skills` ('Skills you don't have' / 'I didn't do
+    this') into a deduplicated hard-constraint list for cover-letter and
+    tailored-resume prompts."""
+    if profile is None:
+        return "(none recorded yet)"
+    seen: set[str] = set()
+    items: list[str] = []
+    for raw in list(profile.missing_skills or []):
+        phrase = " ".join(str(raw).split())
+        key = phrase.lower()
+        if phrase and key not in seen:
+            seen.add(key)
+            items.append(phrase)
+    if not items:
+        return "(none recorded yet)"
+    return "\n".join(f"- {item}" for item in items)
+
+
 def _description(session: Session, listing: JobListing) -> str | None:
-    """Listing description, fetching the posting page as a fallback and
-    caching the text on the row (same rule as match analysis)."""
+    """Cleaned listing description, fetching the posting page as a fallback
+    and caching the text on the row (same rule as match analysis)."""
+    from app.services.jobsources.jobtext import clean_job_description
+
     if listing.description:
-        return listing.description[:_MAX_DESC_CHARS]
+        return clean_job_description(listing.description)[:_MAX_DESC_CHARS]
     if not listing.url:
         return None
     from app.services.jobsources.fetch_page import fetch_posting_text
@@ -252,7 +273,7 @@ def _description(session: Session, listing: JobListing) -> str | None:
     fetched = fetch_posting_text(listing.url)
     if not fetched:
         return None
-    listing.description = fetched[:_MAX_DESC_CHARS]
+    listing.description = clean_job_description(fetched)[:_MAX_DESC_CHARS]
     session.add(listing)
     session.commit()
     return listing.description
@@ -339,6 +360,7 @@ def _run_plan(session: Session, listing: JobListing) -> None:
     session.add(listing)
     session.commit()
 
+    profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
     plan_text = chat(
         [
             {
@@ -352,6 +374,7 @@ def _run_plan(session: Session, listing: JobListing) -> None:
                     job_description=description,
                     resume_text=resume_text[:_MAX_RESUME_CHARS],
                     gaps_json=json.dumps(gaps, indent=2),
+                    do_not_claim=format_do_not_claim(profile),
                 ),
             },
         ],
@@ -452,6 +475,7 @@ def _run_apply(
     session.add(listing)
     session.commit()
 
+    profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
     length_limit = _length_limit(
         session, "resume_length_limit", DEFAULT_RESUME_LENGTH
     )
@@ -469,6 +493,7 @@ def _run_apply(
                     job_description=description,
                     approved_changes=json.dumps(approved, indent=2),
                     approved_structural=json.dumps(approved_structural, indent=2),
+                    do_not_claim=format_do_not_claim(profile),
                     style_references=material_refs.style_references(
                         session, MaterialKind.RESUME, listing=listing
                     )

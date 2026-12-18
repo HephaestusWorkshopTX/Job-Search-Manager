@@ -381,6 +381,9 @@ def _execute_analysis(
         session.add(obj)
         session.commit()
 
+    from app.services.jobsources.jobtext import clean_job_description
+
+    description = clean_job_description(description) or description
     try:
         result = _llm_analysis(
             description,

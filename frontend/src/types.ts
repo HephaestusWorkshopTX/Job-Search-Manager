@@ -286,6 +286,8 @@ export interface CoverLetter {
   history?: CoverLetterDraftSnapshot[]
   /** Distilled voice notes extracted from the user's reference cover letters. */
   voice_profile?: string | null
+  /** True when the listing's Skill Match Report informed this draft. */
+  used_match_report?: boolean
   draft_hash?: string
   revision_notes?: string
   /** Filenames of uploaded reference cover letters used as voice samples. */

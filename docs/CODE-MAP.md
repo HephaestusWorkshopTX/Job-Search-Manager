@@ -33,7 +33,7 @@
 | Badges & card helpers | `components/` | `badges.tsx`, `badge-constants.ts`, `jobcard.tsx`, `jobcard-utils.ts`, `Logo.tsx` |
 | Gmail & Settings UI | `components/` | `GmailBar.tsx`, `GmailSettingsCard.tsx`, `SchedulerSettings.tsx`, `LlmProviders.tsx`, `BlockedSenders.tsx` |
 | Profile & Resume UI | `components/` | `ProfileCard.tsx`, `profile-fields.tsx`, `location-targets.tsx`, `location-targets-model.ts`, `TrackedOrgs.tsx`, `ResumeCard.tsx`, `ResumeDocxPanel.tsx`, `ResumeFormatPanel.tsx` |
-| Listing detail & match | `components/` | `ListingDetail.tsx`, `MatchReport.tsx`, `ResumeDiff.tsx`, `resume-diff.ts`, `CoverLetterPanel.tsx`, `CoverLetterReviewCard.tsx`, `CoverLetterHistoryBar.tsx`, `CoverLetterStyleRules.tsx` |
+| Listing detail & match | `components/` | `ListingDetail.tsx`, `JobOverviewPanel.tsx`, `MatchReport.tsx`, `ResumeDiff.tsx`, `resume-diff.ts`, `CoverLetterPanel.tsx`, `CoverLetterReviewCard.tsx`, `CoverLetterHistoryBar.tsx`, `CoverLetterStyleRules.tsx`, `CoverLetterDisclaimers.tsx` |
 | Views | `views/` | `DashboardView`, `PipelineView` (Tracked & Staffing), `InboxView`, `JobsView` (Discover), `MaterialsView`, `ProfileView`, `SettingsView` |
 | App shell | `App.tsx` | tab nav + view switching |
 | Tests | `src/**/*.test.{ts,tsx}` | `api.test.ts`, `skillMatch.test.ts`, `badges.test.tsx`, `jobcard.test.ts`, `location-targets.test.tsx`, `ProfileCard.test.tsx`, `TrackedOrgs.test.tsx` |

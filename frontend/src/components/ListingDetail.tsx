@@ -4,6 +4,7 @@ import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
 import { CoverLetterPanel } from './CoverLetterPanel'
+import { JobOverviewPanel } from './JobOverviewPanel'
 import { ResumeDiff } from './ResumeDiff'
 import { ExternalLinkIcon, TrashIcon } from './badges'
 import { ReportScoreStat } from './jobcard'
@@ -31,10 +32,10 @@ interface ListingDetailProps {
   onChanged?: () => void
 }
 
-type DetailTab = 'description' | 'report' | 'resume' | 'cover'
+type DetailTab = 'overview' | 'report' | 'resume' | 'cover'
 
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
-  { id: 'description', label: 'Job description' },
+  { id: 'overview', label: 'Job overview' },
   { id: 'report', label: 'Skill match report' },
   { id: 'resume', label: 'Tailor resume' },
   { id: 'cover', label: 'Cover letter' },
@@ -42,7 +43,7 @@ const DETAIL_TABS: { id: DetailTab; label: string }[] = [
 
 export function ListingDetail({ listing: initial, onClose, onChanged }: ListingDetailProps) {
   const [listing, setListing] = useState(initial)
-  const [tab, setTab] = useState<DetailTab>('description')
+  const [tab, setTab] = useState<DetailTab>('overview')
   const [polls, setPolls] = useState(0)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'analyze' | 'resume' | 'cover' | 'apply' | 'save' | 'dismiss' | null>(null)
@@ -425,34 +426,64 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
           )}
           {actionError && <p className="mt-2 text-sm text-red-400">{actionError}</p>}
 
-          <nav className="mt-5 flex gap-1 border-b border-neutral-800">
-            {DETAIL_TABS.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
-                  tab === t.id
-                    ? 'border-sky-500 text-sky-300'
-                    : 'border-transparent text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
+          <nav className="mt-5 flex flex-wrap gap-1 border-b border-neutral-800" role="tablist">
+            {DETAIL_TABS.map((t) => {
+              const isActive = tab === t.id
+              const isDone =
+                (t.id === 'report' && analysis?.status === 'done') ||
+                (t.id === 'resume' && tailored?.status === 'done') ||
+                (t.id === 'cover' && coverLetter?.status === 'done')
+              const isReview = t.id === 'resume' && tailored?.status === 'review'
+              const isRunning =
+                (t.id === 'report' && analysisRunning) ||
+                (t.id === 'resume' && resumeRunning) ||
+                (t.id === 'cover' && coverRunning)
+
+              let tone = isActive
+                ? 'border-sky-500 text-sky-300'
+                : 'border-transparent text-neutral-400 hover:text-neutral-200'
+              if (isDone) {
+                tone = isActive
+                  ? 'border-emerald-400 bg-emerald-950/50 text-emerald-200'
+                  : 'border-emerald-700/70 bg-emerald-950/25 text-emerald-300 hover:bg-emerald-950/45 hover:text-emerald-200'
+              } else if (isReview) {
+                tone = isActive
+                  ? 'border-amber-400 bg-amber-950/40 text-amber-200'
+                  : 'border-amber-700/60 bg-amber-950/20 text-amber-300 hover:bg-amber-950/35'
+              }
+
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setTab(t.id)}
+                  className={`-mb-px inline-flex items-center gap-1.5 rounded-t-md border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400 ${tone}`}
+                >
+                  {isDone && (
+                    <span aria-hidden="true" className="text-xs text-emerald-400">
+                      ✓
+                    </span>
+                  )}
+                  {isRunning && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400"
+                    />
+                  )}
+                  <span>{t.label}</span>
+                </button>
+              )
+            })}
           </nav>
 
-          {tab === 'description' && (
-            <div className="mt-4">
-              {listing.description ? (
-                <pre className="max-h-[28rem] overflow-y-auto whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-400">
-                  {listing.description}
-                </pre>
-              ) : (
-                <p className="text-sm text-neutral-500">
-                  No job description was captured for this listing.
-                </p>
-              )}
-            </div>
+          {tab === 'overview' && (
+            <JobOverviewPanel
+              listing={listing}
+              scorePanel={<ScoreSection listing={listing} />}
+              onSelectTab={(next) => setTab(next)}
+            />
           )}
 
           {tab === 'report' && (

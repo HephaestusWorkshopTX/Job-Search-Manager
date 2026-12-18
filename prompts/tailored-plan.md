@@ -13,6 +13,9 @@ My resume:
 Match-analysis gaps (requirements my resume only partially meets or misses):
 {gaps_json}
 
+Things I explicitly DID NOT do / skills I DO NOT have (NEVER propose adding, claiming, or implying these):
+{do_not_claim}
+
 Propose changes ONLY for gaps that can be truthfully addressed by
 reordering, rewording, or emphasizing things already in my resume, or by
 adding skills/tools I genuinely have. Never invent experience, metrics,

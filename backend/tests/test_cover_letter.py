@@ -612,3 +612,146 @@ class TestHistoryVoiceStyleRulesAndFingerprint:
         texts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
         assert texts[0] == "Alex Rivera"
         assert any("Dear Hiring Team," in t for t in texts)
+
+    def test_missing_skills_injected_into_cover_letter_generate_review_revise_and_tailor(
+        self, session: Session, monkeypatch
+    ) -> None:
+        from app.services.ai import tailor as tailor_mod
+
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_text=_SOURCE_RESUME,
+                missing_skills=["wet-lab PCR assays", "FDA 510(k) lead author"],
+            )
+        )
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-miss-1",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-miss-1",
+            description="Lead clinical validation, wet-lab PCR assays, and regulatory milestones.",
+            status=ListingStatus.SAVED,
+            match_analysis={
+                "status": "done",
+                "requirements": [
+                    {"requirement": "wet-lab PCR assays", "verdict": "missing"}
+                ],
+            },
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+
+        captured_cover: list[str] = []
+
+        def fake_cover_chat(messages, **_kwargs):
+            captured_cover.append(messages[-1]["content"])
+            if "Return ONLY a single valid JSON object" in messages[-1]["content"]:
+                return '{"overall_score": 80, "summary": "ok", "suggestions": []}'
+            return _SAMPLE_LETTER
+
+        monkeypatch.setattr(cover_mod, "chat", fake_cover_chat)
+
+        cover_mod._run(session, listing)
+        cover_mod._run_review(session, listing)
+        cover_mod._run_revise(session, listing, instructions="Tighten opening")
+
+        assert len(captured_cover) == 3
+        for prompt_text in captured_cover:
+            assert "wet-lab PCR assays" in prompt_text
+            assert "FDA 510(k) lead author" in prompt_text
+
+        captured_tailor: list[str] = []
+
+        def fake_tailor_chat(messages, **_kwargs):
+            captured_tailor.append(messages[-1]["content"])
+            return '{"changes": [], "structural": [], "notes": ""}'
+
+        monkeypatch.setattr(tailor_mod, "chat", fake_tailor_chat)
+        tailor_mod._run_plan(session, listing)
+        assert len(captured_tailor) == 1
+        assert "wet-lab PCR assays" in captured_tailor[0]
+        assert "FDA 510(k) lead author" in captured_tailor[0]
+
+    def test_preliminary_match_and_match_report_inform_cover_letter_prompts(
+        self, session: Session, monkeypatch
+    ) -> None:
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_text=_SOURCE_RESUME,
+            )
+        )
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-match-1",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-match-1",
+            description="Lead clinical validation, risk registers, and GMP manufacturing.",
+            status=ListingStatus.SAVED,
+            match_score=87.4,
+            match_breakdown={
+                "score": 87.4,
+                "domain": 92.0,
+                "semantic": 84.0,
+                "keywords": 80.0,
+                "fit_flags": [
+                    {"code": "missing-skill", "label": "GMP manufacturing"},
+                    {"code": "applied-sim", "label": "Similar to applied roles", "tone": "good"},
+                ],
+            },
+            match_analysis={
+                "status": "done",
+                "fit_score": 82,
+                "summary": "Strong validation fit; lacks GMP manufacturing.",
+                "requirements": [
+                    {
+                        "text": "Clinical software validation leadership",
+                        "verdict": "matched",
+                        "evidence": "Led cross-functional clinical software validation at Acme Medical Labs",
+                    },
+                    {
+                        "text": "Risk register management",
+                        "verdict": "partial",
+                        "evidence": "Coordinated release readiness reviews",
+                    },
+                    {
+                        "text": "GMP manufacturing floor operations",
+                        "verdict": "missing",
+                        "evidence": "",
+                    },
+                ],
+                "resume_items": [
+                    {"text": "Led cross-functional clinical software validation", "verdict": "used"}
+                ],
+            },
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+
+        captured: list[str] = []
+
+        def fake_chat(messages, **_kwargs):
+            captured.append(messages[-1]["content"])
+            if "Return ONLY a single valid JSON object" in messages[-1]["content"]:
+                return '{"overall_score": 85, "summary": "grounded", "suggestions": []}'
+            return _SAMPLE_LETTER
+
+        monkeypatch.setattr(cover_mod, "chat", fake_chat)
+
+        cover_mod._run(session, listing)
+        assert listing.cover_letter["used_match_report"] is True
+        cover_mod._run_review(session, listing)
+        cover_mod._run_revise(session, listing, instructions="Keep tight")
+
+        assert len(captured) == 3
+        for prompt_text in captured:
+            assert "overall 87.4/100" in prompt_text
+            assert "GMP manufacturing" in prompt_text
+            assert "Clinical software validation leadership" in prompt_text
+            assert "Led cross-functional clinical software validation at Acme Medical Labs" in prompt_text
+            assert "GMP manufacturing floor operations" in prompt_text

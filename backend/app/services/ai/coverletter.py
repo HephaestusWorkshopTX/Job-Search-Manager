@@ -28,6 +28,7 @@ from app.services.ai.tailor import (
     _description,
     _length_limit,
     _resume,
+    format_do_not_claim,
 )
 
 log = logging.getLogger(__name__)
@@ -107,6 +108,106 @@ def _format_style_rules(rules: list[str] | None) -> str:
     return "\n".join(f"- {r}" for r in cleaned)
 
 
+def _format_match_context(listing: JobListing) -> tuple[str, bool]:
+    """Summarize the listing's preliminary match score/breakdown (including
+    fit flags) and full LLM match report (matched/partial/missing requirements
+    and relevant resume items) so the cover letter anchors on verified
+    strengths and never claims missing requirements."""
+    sections: list[str] = []
+
+    breakdown = listing.match_breakdown if isinstance(listing.match_breakdown, dict) else {}
+    score = listing.match_score if listing.match_score is not None else breakdown.get("score")
+    if score is not None or breakdown:
+        parts: list[str] = []
+        if score is not None:
+            parts.append(f"overall {float(score):.1f}/100")
+        for key, label in (("domain", "domain"), ("semantic", "semantic"), ("keywords", "keywords")):
+            val = breakdown.get(key)
+            if val is not None:
+                parts.append(f"{label} {float(val):.0f}")
+        prelim_lines = ["Preliminary match: " + (", ".join(parts) if parts else "scored")]
+        fit_flags = breakdown.get("fit_flags") or []
+        warn_flags = [
+            str(f.get("label") or f.get("code") or "").strip()
+            for f in fit_flags
+            if isinstance(f, dict) and f.get("tone") != "good"
+        ]
+        good_flags = [
+            str(f.get("label") or f.get("code") or "").strip()
+            for f in fit_flags
+            if isinstance(f, dict) and f.get("tone") == "good"
+        ]
+        warn_flags = [x for x in warn_flags if x]
+        good_flags = [x for x in good_flags if x]
+        if good_flags:
+            prelim_lines.append("Positive preliminary signals: " + "; ".join(good_flags))
+        if warn_flags:
+            prelim_lines.append(
+                "Preliminary fit warnings (gaps — DO NOT claim these): "
+                + "; ".join(warn_flags)
+            )
+        sections.append("\n".join(prelim_lines))
+
+    analysis = listing.match_analysis if isinstance(listing.match_analysis, dict) else {}
+    used_report = analysis.get("status") == "done"
+    if used_report:
+        report_lines: list[str] = []
+        fit_score = analysis.get("fit_score")
+        summary = str(analysis.get("summary") or "").strip()
+        header = "Skill Match Report"
+        if fit_score is not None:
+            header += f" (fit score: {fit_score}/100)"
+        report_lines.append(header + ":")
+        if summary:
+            report_lines.append(f"Summary: {summary}")
+
+        reqs = [r for r in (analysis.get("requirements") or []) if isinstance(r, dict)]
+        matched = [r for r in reqs if r.get("verdict") == "matched"]
+        partial = [r for r in reqs if r.get("verdict") == "partial"]
+        missing = [r for r in reqs if r.get("verdict") == "missing"]
+
+        if matched:
+            report_lines.append("Verified matches (anchor the letter on these real strengths):")
+            for r in matched[:8]:
+                req_text = str(r.get("text") or r.get("requirement") or "").strip()
+                ev = str(r.get("evidence") or "").strip()
+                if req_text:
+                    report_lines.append(f"- {req_text}" + (f" — Evidence: {ev}" if ev else ""))
+        if partial:
+            report_lines.append(
+                "Partial / adjacent matches (frame honestly as transferable — NEVER overstate):"
+            )
+            for r in partial[:6]:
+                req_text = str(r.get("text") or r.get("requirement") or "").strip()
+                ev = str(r.get("evidence") or "").strip()
+                if req_text:
+                    report_lines.append(f"- {req_text}" + (f" — Evidence: {ev}" if ev else ""))
+        if missing:
+            report_lines.append(
+                "Missing requirements (DO NOT claim, imply, or stretch to cover these):"
+            )
+            for r in missing[:8]:
+                req_text = str(r.get("text") or r.get("requirement") or "").strip()
+                if req_text:
+                    report_lines.append(f"- {req_text}")
+
+        used_items = [
+            str(it.get("text") or "").strip()
+            for it in (analysis.get("resume_items") or [])
+            if isinstance(it, dict) and it.get("verdict") == "used" and str(it.get("text") or "").strip()
+        ]
+        if used_items:
+            report_lines.append("Most relevant resume highlights identified:")
+            for item in used_items[:6]:
+                report_lines.append(f"- {item}")
+
+        sections.append("\n".join(report_lines))
+
+    if not sections:
+        return "(no preliminary match or match report available yet)", False
+    return "\n\n".join(sections), used_report
+
+
 def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
     """Gather shared job/resume/style context for cover letter generation,
     review, and revision."""
@@ -124,6 +225,7 @@ def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
         else resume_text
     )
     today = datetime.now(timezone.utc).strftime("%B %d, %Y").replace(" 0", " ")
+    match_context, used_match_report = _format_match_context(listing)
     return {
         "description": description,
         "resume_text": resume_text,
@@ -133,6 +235,9 @@ def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
         "ref_names": ref_names,
         "style_rules": style_rules,
         "style_rules_text": _format_style_rules(style_rules),
+        "do_not_claim_text": format_do_not_claim(profile),
+        "match_context": match_context,
+        "used_match_report": used_match_report,
         "today": today,
         "length_limit": _length_limit(
             session, "cover_letter_length_limit", DEFAULT_COVER_LETTER_LENGTH
@@ -225,7 +330,7 @@ def _run(session: Session, listing: JobListing) -> None:
         [
             {
                 "role": "system",
-                "content": "You ghostwrite cover letters so they sound unmistakably like the specific candidate in their own writing samples — never generic corporate AI prose. Output only the letter.",
+                "content": "You ghostwrite cover letters so they sound unmistakably like the specific candidate in their own writing samples — strictly truthful to their resume, with zero overstatement or invented experience. Output only the letter.",
             },
             {
                 "role": "user",
@@ -237,6 +342,8 @@ def _run(session: Session, listing: JobListing) -> None:
                     voice_profile=voice_profile
                     or "(no past letters uploaded yet — write plainly, warmly, and concretely with zero corporate clichés)",
                     style_rules=ctx["style_rules_text"],
+                    do_not_claim=ctx["do_not_claim_text"],
+                    match_context=ctx["match_context"],
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
                     style_references=ctx["style_text"]
@@ -245,7 +352,7 @@ def _run(session: Session, listing: JobListing) -> None:
                 ),
             },
         ],
-        temperature=0.55,
+        temperature=0.48,
         timeout=300.0,
     ).strip()
 
@@ -260,6 +367,7 @@ def _run(session: Session, listing: JobListing) -> None:
         "resume_fingerprint": ctx["resume_fp"],
         "references": ctx["ref_names"],
         "voice_profile": voice_profile or None,
+        "used_match_report": ctx["used_match_report"],
         "word_count": len(letter.split()),
         "generated_at": _now(),
         "history": history,
@@ -364,6 +472,8 @@ def _run_review(session: Session, listing: JobListing) -> None:
                     word_count=str(len(draft.split())),
                     length_limit=ctx["length_limit"],
                     style_rules=ctx["style_rules_text"],
+                    do_not_claim=ctx["do_not_claim_text"],
+                    match_context=ctx["match_context"],
                     draft_text=draft,
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
@@ -472,6 +582,8 @@ def _run_revise(
                     today=ctx["today"],
                     length_limit=ctx["length_limit"],
                     style_rules=ctx["style_rules_text"],
+                    do_not_claim=ctx["do_not_claim_text"],
+                    match_context=ctx["match_context"],
                     instructions=clean_notes
                     or "Incorporate the review feedback while keeping the candidate's voice and tightening any weak phrasing.",
                     review_feedback=review_ctx,

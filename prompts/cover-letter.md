@@ -22,19 +22,28 @@ Candidate's Standing Style Rules (MUST obey every rule):
 Candidate's actual past cover letters (match THIS person's voice, cadence, and specificity; do NOT copy facts that don't apply to this job):
 {style_references}
 
-## 2. Content & Structure
-1. Identify the 3–4 core priorities the employer actually cares about in the job posting.
-2. Ground every claim strictly in the candidate's resume (and tailored resume if provided) — never invent projects, tools, credentials, or numbers.
-3. Structure cleanly:
+## 2. Strict Truthfulness & Anti-Overstatement (HARD CONSTRAINTS)
+- **Zero invention or stretching**: Every project, tool, domain, metric, and responsibility you mention MUST be directly supported by a concrete fact in the Candidate Resume (or truthful project descriptions in the Style References).
+- **Do NOT mirror JD buzzwords onto the candidate's past work**: If the job posting asks for a domain, process, or responsibility the candidate has not done, DO NOT inflate or re-label their resume projects to claim it. Focus honestly on what they *actually* built, led, or delivered.
+- **FORBIDDEN — Things the candidate explicitly DID NOT do / DOES NOT have (NEVER claim, imply, or suggest these)**:
+{do_not_claim}
+
+## 3. Preliminary Match & Skill Match Report (USE THIS TO GUIDE FOCUS)
+Use the match signals below to decide **what to emphasize** (Verified Matches + relevant resume highlights) and **what to skip or frame modestly** (Partial Matches, Missing Requirements, and Preliminary Fit Warnings). Never claim any Missing Requirement or Fit Warning.
+{match_context}
+
+## 4. Content & Structure
+1. Anchor the letter on the top 2–4 Verified Matches (or strongest resume-backed priorities if no match report exists yet). Skip requirements marked missing rather than stretching.
+2. Structure cleanly:
    - Open directly with the salutation (`Dear {company} Hiring Team,`, or a named person if the posting names one). Do NOT output a name/contact/address letterhead — the exporter adds the matching resume letterhead automatically.
    - 3–5 natural, well-paced paragraphs (not a compressed 200-word summary — give concrete examples room to breathe while fitting cleanly on 1 page).
    - Warm, authentic closing and sign-off matching the Voice Brief / Standing Style Rules.
-4. NEVER output bracketed placeholders (`[Date]`, `[Company Address]`, `[Hiring Manager Name]`, `[Your Name]`).
+3. NEVER output bracketed placeholders (`[Date]`, `[Company Address]`, `[Hiring Manager Name]`, `[Your Name]`).
 
 Output ONLY the cover letter text — plain paragraphs separated by blank lines, no markdown headers, no bullet lists, no commentary, no code fences.
 
-## 3. Target Job Posting
+## 5. Target Job Posting
 {job_description}
 
-## 4. Candidate Resume
+## 6. Candidate Resume
 {resume_text}

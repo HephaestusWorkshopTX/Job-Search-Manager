@@ -16,6 +16,9 @@ Approved gap-targeted changes — apply every one of these:
 Approved structural changes — apply every one of these:
 {approved_structural}
 
+Things I explicitly DID NOT do / skills I DO NOT have (NEVER add, claim, or overstate these):
+{do_not_claim}
+
 Style references — past resumes I actually sent. Use them to match my
 voice and phrasing beyond what the master resume shows; do not copy
 content that does not apply:

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
+from pydantic import field_validator
 from sqlmodel import Field, Relationship, SQLModel
 from sqlalchemy import JSON, Column
 
@@ -441,6 +442,15 @@ class JobListingRead(SQLModel):
     already_in_pipeline: bool = False
     first_seen_at: datetime
     last_seen_at: datetime
+
+    @field_validator("description", mode="after")
+    @classmethod
+    def _clean_description(cls, value: Optional[str]) -> Optional[str]:
+        if not value:
+            return value
+        from app.services.jobsources.jobtext import clean_job_description
+
+        return clean_job_description(value)
 
 
 class ProfileRead(SQLModel):
