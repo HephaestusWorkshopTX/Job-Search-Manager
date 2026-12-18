@@ -216,4 +216,30 @@ describe('CoverLetterPanel', () => {
       )
     })
   })
+
+  it('toggles Track changes inside Preview and puts Copy all inside Raw .md', () => {
+    render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: 'Copy .md' })).not.toBeInTheDocument()
+    const trackSwitch = screen.getByRole('switch', { name: 'Track changes' })
+    expect(trackSwitch).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(trackSwitch)
+    expect(trackSwitch).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByText(/1 change/i)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Raw .md' }))
+    expect(screen.getByRole('button', { name: 'Copy all' })).toBeInTheDocument()
+  })
 })

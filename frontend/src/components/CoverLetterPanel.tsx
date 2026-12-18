@@ -19,27 +19,11 @@ interface CoverLetterPanelProps {
   onChanged?: () => void
 }
 
-type LetterView = 'preview' | 'diff' | 'raw'
+type LetterView = 'preview' | 'raw'
 
 const COVER_STAGES: Record<string, string> = {
   studying_voice: 'Studying your writing voice from reference letters…',
   writing: 'Writing cover letter in your voice…',
-}
-
-const SALUTATION_OR_CLOSING_RE =
-  /^(?:dear\b|to whom it may concern\b|sincerely|all the best|best regards|warm regards|respectfully|kind regards|best)[,.!]?/i
-
-function splitLetterParagraphs(markdown: string): string[] {
-  return markdown
-    .split(/\n\s*\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-}
-
-function isBodyParagraph(paragraph: string, index: number, total: number): boolean {
-  if (index === 0 && SALUTATION_OR_CLOSING_RE.test(paragraph)) return false
-  if (index === total - 1 && paragraph.length < 100) return false
-  return paragraph.length >= 40
 }
 
 export function CoverLetterPanel({
@@ -64,6 +48,7 @@ export function CoverLetterPanel({
   const [saving, setSaving] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null)
   const [view, setView] = useState<LetterView>('preview')
+  const [showDiff, setShowDiff] = useState(false)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [showRevise, setShowRevise] = useState(false)
   const [showStyleRules, setShowStyleRules] = useState(false)
@@ -108,7 +93,8 @@ export function CoverLetterPanel({
     setLastRevisedAt(coverLetter.revised_at)
     if (coverLetter.previous_markdown || (coverLetter.history?.length ?? 0) > 0) {
       setSelectedHistoryId(coverLetter.history?.[0]?.id ?? null)
-      setView('diff')
+      setView('preview')
+      setShowDiff(true)
     }
   }
 
@@ -216,6 +202,7 @@ export function CoverLetterPanel({
       onListingUpdated(updated)
       setEditing(false)
       setView('preview')
+      setShowDiff(false)
       setSaveFeedback('Restored selected draft (current version saved to history).')
       onChanged?.()
     } catch (e) {
@@ -242,6 +229,7 @@ export function CoverLetterPanel({
       )
       onListingUpdated(updated)
       setView('preview')
+      setShowDiff(false)
       setSaveFeedback('Reverted to your prior draft.')
       onChanged?.()
     } catch (e) {
@@ -384,12 +372,36 @@ export function CoverLetterPanel({
               : 'Generate cover letter'}
         </button>
 
+        <button
+          type="button"
+          onClick={() => {
+            if (showDidntDo) {
+              setShowDidntDo(false)
+            } else {
+              openDidntDoWith()
+            }
+          }}
+          aria-expanded={showDidntDo}
+          className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
+        >
+          I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowStyleRules((v) => !v)}
+          aria-expanded={showStyleRules}
+          className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+        >
+          Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
+        </button>
+
         {coverLetter?.status === 'done' && coverLetter.markdown && (
           <>
             <button
               type="button"
               onClick={() => void runReview(editing ? draft : undefined)}
               disabled={anyCoverBusy || localBusy !== null}
+              title="Critique your current draft for score, voice match, gaps, and overstatements without changing your text"
               className="rounded-lg bg-sky-700 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-sky-600 active:bg-sky-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400 disabled:opacity-50"
             >
               {reviewRunning
@@ -409,31 +421,6 @@ export function CoverLetterPanel({
             </button>
           </>
         )}
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (showDidntDo) {
-                setShowDidntDo(false)
-              } else {
-                openDidntDoWith()
-              }
-            }}
-            aria-expanded={showDidntDo}
-            className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
-          >
-            I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowStyleRules((v) => !v)}
-            aria-expanded={showStyleRules}
-            className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
-          >
-            Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
-          </button>
-        </div>
       </div>
 
       {showDidntDo && (
@@ -583,69 +570,80 @@ export function CoverLetterPanel({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="inline-flex rounded-md border border-neutral-800 bg-neutral-900 p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditing(false)
-                  setView('preview')
-                }}
-                aria-pressed={!editing && view === 'preview'}
-                className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
-                  !editing && view === 'preview'
-                    ? 'bg-neutral-800 font-medium text-neutral-100'
-                    : 'text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                Preview
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!editing) setDraft(coverLetter.markdown ?? '')
-                  setEditing(true)
-                }}
-                aria-pressed={editing}
-                className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
-                  editing
-                    ? 'bg-neutral-800 font-medium text-neutral-100'
-                    : 'text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                Edit
-              </button>
-              {hasDiffBase && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-md border border-neutral-800 bg-neutral-900 p-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setEditing(false)
-                    setView('diff')
+                    setView('preview')
                   }}
-                  aria-pressed={!editing && view === 'diff'}
+                  aria-pressed={view === 'preview'}
                   className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
-                    !editing && view === 'diff'
+                    view === 'preview'
                       ? 'bg-neutral-800 font-medium text-neutral-100'
                       : 'text-neutral-400 hover:text-neutral-200'
                   }`}
                 >
-                  Diff
+                  Preview
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(false)
+                    setView('raw')
+                  }}
+                  aria-pressed={view === 'raw'}
+                  className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                    view === 'raw'
+                      ? 'bg-neutral-800 font-medium text-neutral-100'
+                      : 'text-neutral-400 hover:text-neutral-200'
+                  }`}
+                >
+                  Raw .md
+                </button>
+              </div>
+
+              {view === 'preview' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editing) setDraft(coverLetter.markdown ?? '')
+                      setEditing((v) => !v)
+                    }}
+                    aria-pressed={editing}
+                    className={`rounded-md border px-2.5 py-1 font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                      editing
+                        ? 'border-sky-600 bg-sky-950/50 text-sky-200 hover:bg-sky-950/70'
+                        : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100'
+                    }`}
+                  >
+                    {editing ? 'Done editing' : 'Edit'}
+                  </button>
+                  {!editing && hasDiffBase && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showDiff}
+                      onClick={() => setShowDiff((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                        showDiff
+                          ? 'border-amber-700/80 bg-amber-950/50 text-amber-200 hover:bg-amber-950/70'
+                          : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`inline-block h-2 w-2 rounded-full ${
+                          showDiff ? 'bg-amber-400' : 'bg-neutral-600'
+                        }`}
+                      />
+                      Track changes
+                    </button>
+                  )}
+                </>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setEditing(false)
-                  setView('raw')
-                }}
-                aria-pressed={!editing && view === 'raw'}
-                className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
-                  !editing && view === 'raw'
-                    ? 'bg-neutral-800 font-medium text-neutral-100'
-                    : 'text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                Raw .md
-              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -659,13 +657,6 @@ export function CoverLetterPanel({
                   {localBusy === 'revert' ? 'Reverting…' : 'Revert to prior draft'}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => void copyMarkdown(coverLetter.markdown ?? '')}
-                className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 transition-colors hover:bg-neutral-800 active:bg-neutral-700"
-              >
-                {copied ? 'Copied ✓' : 'Copy .md'}
-              </button>
               <a
                 href={api.listingCoverLetterPdfUrl(listing.id)}
                 target="_blank"
@@ -788,40 +779,31 @@ export function CoverLetterPanel({
                 </span>
               </div>
             </div>
-          ) : view === 'diff' && diffBaseMarkdown ? (
+          ) : view === 'raw' ? (
+            <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950">
+              <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-1.5 text-xs">
+                <span className="text-neutral-500">Markdown source</span>
+                <button
+                  type="button"
+                  onClick={() => void copyMarkdown(coverLetter.markdown ?? '')}
+                  className="rounded border border-neutral-700 px-2 py-0.5 text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700"
+                >
+                  {copied ? 'Copied ✓' : 'Copy all'}
+                </button>
+              </div>
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-neutral-300">
+                {coverLetter.markdown}
+              </pre>
+            </div>
+          ) : showDiff && diffBaseMarkdown ? (
             <ResumeDiff
               sourceText={diffBaseMarkdown}
               tailoredMarkdown={coverLetter.markdown}
               emptyLabel="No text differences from the selected prior draft."
             />
-          ) : view === 'raw' ? (
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-relaxed text-neutral-300">
-              {coverLetter.markdown}
-            </pre>
           ) : (
-            <div className="flex flex-col gap-3 rounded-lg border border-neutral-800 bg-neutral-950 p-5">
-              {(() => {
-                const paras = splitLetterParagraphs(coverLetter.markdown)
-                return paras.map((para, idx) => (
-                  <div
-                    key={idx}
-                    className="group relative rounded-md transition-colors hover:bg-neutral-900/60"
-                  >
-                    <div className="pr-2">{renderMarkdown(para)}</div>
-                    {isBodyParagraph(para, idx, paras.length) && (
-                      <div className="mt-1 flex justify-end opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                        <button
-                          type="button"
-                          onClick={() => openDidntDoWith(para)}
-                          className="rounded border border-amber-900/60 bg-amber-950/30 px-2 py-0.5 text-[11px] text-amber-300 transition-colors hover:border-amber-700 hover:bg-amber-950/70"
-                        >
-                          I didn&apos;t do this
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              })()}
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-5">
+              {renderMarkdown(coverLetter.markdown)}
             </div>
           )}
 
@@ -834,7 +816,8 @@ export function CoverLetterPanel({
               onSelectDiff={(id) => {
                 setSelectedHistoryId(id)
                 setEditing(false)
-                setView('diff')
+                setView('preview')
+                setShowDiff(true)
               }}
               onRestore={(id) => void restoreDraft(id)}
             />

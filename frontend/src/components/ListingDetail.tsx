@@ -3,6 +3,7 @@ import { api } from '../api'
 import type { JobListing, MatchAnalysis, ResumeChange } from '../types'
 import { resumeArtifactStale, useResumeFingerprint } from '../hooks/useResumeFingerprint'
 import { AnalysisResults } from './MatchReport'
+import { CoverLetterDisclaimers } from './CoverLetterDisclaimers'
 import { CoverLetterPanel } from './CoverLetterPanel'
 import { JobOverviewPanel } from './JobOverviewPanel'
 import { ResumeDiff } from './ResumeDiff'
@@ -54,7 +55,8 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   const [editingResume, setEditingResume] = useState(false)
   const [resumeDraft, setResumeDraft] = useState('')
   const [resumeSaving, setResumeSaving] = useState(false)
-  const [resumeView, setResumeView] = useState<'diff' | 'preview' | 'raw'>('diff')
+  const [resumeView, setResumeView] = useState<'preview' | 'raw'>('preview')
+  const [showResumeDiff, setShowResumeDiff] = useState(true)
   const [copied, setCopied] = useState(false)
   const [editingMeta, setEditingMeta] = useState(false)
   const [metaDraft, setMetaDraft] = useState({ title: '', company: '', url: '', location: '' })
@@ -67,6 +69,11 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
   // master resume's plain text to power the tailored-resume diff view.
   const [docxAvailable, setDocxAvailable] = useState(false)
   const [masterResumeText, setMasterResumeText] = useState<string | null>(null)
+  const [showResumeDidntDo, setShowResumeDidntDo] = useState(false)
+  const [resumeDidntDoDraft, setResumeDidntDoDraft] = useState('')
+  const [missingSkills, setMissingSkills] = useState<string[]>([])
+  const [missingBusy, setMissingBusy] = useState(false)
+  const [resumeNotice, setResumeNotice] = useState<string | null>(null)
 
   const analysis = listing.match_analysis
   const tailored = listing.tailored_resume
@@ -117,6 +124,12 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
         setDocxAvailable(false)
         setMasterResumeText(null)
       })
+    api
+      .getProfile()
+      .then((p) => setMissingSkills(p?.missing_skills ?? []))
+      .catch(() => {
+        // Non-fatal
+      })
   }, [])
 
   const anyRunning = analysisRunning || resumeRunning || coverRunning
@@ -150,6 +163,54 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
       setActionError(e instanceof Error ? e.message : 'match report failed')
     } finally {
       setBusy(null)
+    }
+  }
+
+  const openResumeDidntDo = (seedText?: string) => {
+    const selected =
+      typeof window !== 'undefined'
+        ? window.getSelection()?.toString().trim() ?? ''
+        : ''
+    const chosen = selected.length >= 3 ? selected : (seedText ?? '').trim()
+    if (chosen) setResumeDidntDoDraft(chosen.slice(0, 220))
+    setShowResumeDidntDo(true)
+  }
+
+  const saveResumeMissingSkill = async (phrase: string) => {
+    setMissingBusy(true)
+    setActionError(null)
+    try {
+      const res = await api.addMissingSkill(phrase)
+      setMissingSkills(res.missing_skills)
+      setResumeNotice(
+        `Saved "${phrase}" to Profile ("Skills you don't have") — excluded from future resumes and cover letters.`,
+      )
+      onChanged?.()
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'failed to save skill')
+      throw e
+    } finally {
+      setMissingBusy(false)
+    }
+  }
+
+  const saveResumeMissingSkillAndReplan = async (phrase: string) => {
+    await saveResumeMissingSkill(phrase)
+    setShowResumeDidntDo(false)
+    await runTailor(true)
+  }
+
+  const removeResumeMissingSkill = async (phrase: string) => {
+    setMissingBusy(true)
+    setActionError(null)
+    try {
+      const res = await api.removeMissingSkill(phrase)
+      setMissingSkills(res.missing_skills)
+      onChanged?.()
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'failed to remove skill')
+    } finally {
+      setMissingBusy(false)
     }
   }
 
@@ -547,11 +608,12 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
 
           {tab === 'resume' && (
             <div className="mt-4 flex flex-col gap-4">
-              <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
+                  type="button"
                   onClick={() => void runTailor(true)}
                   disabled={busy !== null || resumeRunning}
-                  className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium hover:bg-violet-500 disabled:opacity-50"
+                  className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-violet-500 active:bg-violet-700 disabled:opacity-50"
                 >
                   {resumeRunning
                     ? `Working… ${STAGE_LABELS[tailored?.stage ?? ''] ?? ''}`
@@ -559,90 +621,171 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                       ? 'Re-plan resume'
                       : 'Plan tailored resume'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (showResumeDidntDo) {
+                      setShowResumeDidntDo(false)
+                    } else {
+                      openResumeDidntDo()
+                    }
+                  }}
+                  aria-expanded={showResumeDidntDo}
+                  className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
+                >
+                  I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
+                </button>
               </div>
+
+              {showResumeDidntDo && (
+                <CoverLetterDisclaimers
+                  missingSkills={missingSkills}
+                  draftClaim={resumeDidntDoDraft}
+                  onDraftClaimChange={setResumeDidntDoDraft}
+                  busy={missingBusy || busy !== null || resumeRunning}
+                  canRevise={Boolean(
+                    tailored?.status === 'done' || tailored?.status === 'review',
+                  )}
+                  fixButtonLabel="Save & re-plan resume"
+                  fixingButtonLabel="Re-planning…"
+                  onSaveOnly={saveResumeMissingSkill}
+                  onSaveAndFixDraft={saveResumeMissingSkillAndReplan}
+                  onRemove={removeResumeMissingSkill}
+                  onClose={() => setShowResumeDidntDo(false)}
+                />
+              )}
+
+              {resumeNotice && (
+                <p role="status" aria-live="polite" className="text-xs text-emerald-400">
+                  {resumeNotice}
+                </p>
+              )}
 
               {(resumeRunning ||
                 tailored?.status === 'error' ||
                 tailored?.status === 'review' ||
                 tailored?.status === 'done') && (
                 <section>
-                  <div className="mb-2 flex items-center justify-between">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     {tailored?.status === 'done' && tailored.markdown && (
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <div
-                          className="inline-flex rounded border border-neutral-700 bg-neutral-950 p-0.5"
-                          role="group"
-                          aria-label="Resume view mode"
-                        >
-                          {(['diff', 'preview', 'raw'] as const).map((mode) => (
+                      <>
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <div
+                            className="inline-flex rounded-md border border-neutral-700 bg-neutral-950 p-0.5"
+                            role="group"
+                            aria-label="Resume view mode"
+                          >
                             <button
-                              key={mode}
                               type="button"
                               onClick={() => {
                                 setEditingResume(false)
-                                setResumeView(mode)
+                                setResumeView('preview')
                               }}
-                              aria-pressed={!editingResume && resumeView === mode}
-                              className={`rounded px-2 py-0.5 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
-                                !editingResume && resumeView === mode
+                              aria-pressed={resumeView === 'preview'}
+                              className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                                resumeView === 'preview'
                                   ? 'bg-neutral-800 font-medium text-neutral-100'
                                   : 'text-neutral-400 hover:text-neutral-200'
                               }`}
                             >
-                              {mode === 'diff' ? 'Diff' : mode === 'preview' ? 'Preview' : 'Raw .md'}
+                              Preview
                             </button>
-                          ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingResume(false)
+                                setResumeView('raw')
+                              }}
+                              aria-pressed={resumeView === 'raw'}
+                              className={`rounded px-2.5 py-1 transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                                resumeView === 'raw'
+                                  ? 'bg-neutral-800 font-medium text-neutral-100'
+                                  : 'text-neutral-400 hover:text-neutral-200'
+                              }`}
+                            >
+                              Raw .md
+                            </button>
+                          </div>
+
+                          {resumeView === 'preview' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!editingResume) setResumeDraft(tailored.markdown ?? '')
+                                  setEditingResume((v) => !v)
+                                }}
+                                aria-pressed={editingResume}
+                                className={`rounded-md border px-2.5 py-1 font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                                  editingResume
+                                    ? 'border-sky-600 bg-sky-950/50 text-sky-200 hover:bg-sky-950/70'
+                                    : 'border-neutral-700 bg-neutral-900 text-neutral-300 hover:bg-neutral-800 hover:text-neutral-100'
+                                }`}
+                              >
+                                {editingResume ? 'Done editing' : 'Edit'}
+                              </button>
+                              {!editingResume && masterResumeText && (
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={showResumeDiff}
+                                  onClick={() => setShowResumeDiff((v) => !v)}
+                                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-500 ${
+                                    showResumeDiff
+                                      ? 'border-amber-700/80 bg-amber-950/50 text-amber-200 hover:bg-amber-950/70'
+                                      : 'border-neutral-700 bg-neutral-900 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+                                  }`}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className={`inline-block h-2 w-2 rounded-full ${
+                                      showResumeDiff ? 'bg-amber-400' : 'bg-neutral-600'
+                                    }`}
+                                  />
+                                  Track changes
+                                </button>
+                              )}
+                            </>
+                          )}
                         </div>
-                        <button
-                          onClick={() => void copyMarkdown(tailored.markdown ?? '')}
-                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                        >
-                          {copied ? 'Copied ✓' : 'Copy .md'}
-                        </button>
-                        <a
-                          href={api.listingResumePdfUrl(listing.id)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                        >
-                          View PDF
-                        </a>
-                        {docxAvailable ? (
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
                           <a
-                            href={api.listingResumeDocxUrl(listing.id)}
+                            href={api.listingResumePdfUrl(listing.id)}
+                            target="_blank"
+                            rel="noreferrer"
                             className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
                           >
-                            Download .docx
+                            View PDF
                           </a>
-                        ) : (
-                          <span
-                            className="cursor-not-allowed rounded border border-neutral-800 px-2 py-1 text-neutral-600"
-                            title="Formatted .docx export requires a .docx master resume — upload one on the Profile page"
+                          {docxAvailable ? (
+                            <a
+                              href={api.listingResumeDocxUrl(listing.id)}
+                              className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
+                            >
+                              Download .docx
+                            </a>
+                          ) : (
+                            <span
+                              className="cursor-not-allowed rounded border border-neutral-800 px-2 py-1 text-neutral-600"
+                              title="Formatted .docx export requires a .docx master resume — upload one on the Profile page"
+                            >
+                              .docx needs .docx resume
+                            </span>
+                          )}
+                          <button
+                            onClick={() => void saveToMaterials()}
+                            disabled={materialSaving}
+                            className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
                           >
-                            .docx needs .docx resume
-                          </span>
-                        )}
-                        <button
-                          onClick={() => {
-                            setResumeDraft(tailored.markdown ?? '')
-                            setEditingResume((v) => !v)
-                          }}
-                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800"
-                        >
-                          {editingResume ? 'Done editing' : 'Edit'}
-                        </button>
-                        <button
-                          onClick={() => void saveToMaterials()}
-                          disabled={materialSaving}
-                          className="rounded border border-neutral-700 px-2 py-1 text-neutral-300 hover:bg-neutral-800 disabled:opacity-50"
-                        >
-                          {materialSaving
-                            ? 'Saving…'
-                            : materialSaved
-                              ? 'Saved to materials ✓'
-                              : 'Save to materials'}
-                        </button>
-                      </div>
+                            {materialSaving
+                              ? 'Saving…'
+                              : materialSaved
+                                ? 'Saved to materials ✓'
+                                : 'Save to materials'}
+                          </button>
+                        </div>
+                      </>
                     )}
                   </div>
                   {tailoredStale && (
@@ -669,6 +812,16 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                       onDraft={(id, patch) =>
                         setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }))
                       }
+                      onFlagDidntDo={(change) => {
+                        setDrafts((d) => ({
+                          ...d,
+                          [change.id]: {
+                            ...(d[change.id] ?? { checked: false, detail: change.detail }),
+                            checked: false,
+                          },
+                        }))
+                        openResumeDidntDo(change.requirement || change.summary)
+                      }}
                       onApply={() => void applyChanges()}
                     />
                   ) : editingResume && tailored?.markdown ? (
@@ -700,10 +853,22 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                       </div>
                     </div>
                   ) : resumeView === 'raw' && tailored?.markdown ? (
-                    <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-relaxed text-neutral-300">
-                      {tailored.markdown}
-                    </pre>
-                  ) : resumeView === 'diff' && tailored?.markdown && masterResumeText ? (
+                    <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950">
+                      <div className="flex items-center justify-between border-b border-neutral-800 px-3 py-1.5 text-xs">
+                        <span className="text-neutral-500">Markdown source</span>
+                        <button
+                          type="button"
+                          onClick={() => void copyMarkdown(tailored.markdown ?? '')}
+                          className="rounded border border-neutral-700 px-2 py-0.5 text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700"
+                        >
+                          {copied ? 'Copied ✓' : 'Copy all'}
+                        </button>
+                      </div>
+                      <pre className="max-h-96 overflow-auto whitespace-pre-wrap p-4 font-mono text-xs leading-relaxed text-neutral-300">
+                        {tailored.markdown}
+                      </pre>
+                    </div>
+                  ) : showResumeDiff && tailored?.markdown && masterResumeText ? (
                     <ResumeDiff
                       sourceText={masterResumeText}
                       tailoredMarkdown={tailored.markdown}
@@ -763,13 +928,21 @@ interface ResumePlanReviewProps {
   drafts: Record<string, { checked: boolean; detail: string }>
   busy: boolean
   onDraft: (id: string, patch: { checked?: boolean; detail?: string }) => void
+  onFlagDidntDo: (change: ResumeChange) => void
   onApply: () => void
 }
 
 /** Ancestry-style review: approve/decline/edit each proposed change
  *  before any of them touch the resume. Gap-targeted edits and broader
  *  structural suggestions render as separate lanes. */
-function ResumePlanReview({ plan, drafts, busy, onDraft, onApply }: ResumePlanReviewProps) {
+function ResumePlanReview({
+  plan,
+  drafts,
+  busy,
+  onDraft,
+  onFlagDidntDo,
+  onApply,
+}: ResumePlanReviewProps) {
   const changes = plan.changes ?? []
   const structural = plan.structural ?? []
   const all = [...changes, ...structural]
@@ -804,6 +977,7 @@ function ResumePlanReview({ plan, drafts, busy, onDraft, onApply }: ResumePlanRe
           changes={changes}
           drafts={drafts}
           onDraft={onDraft}
+          onFlagDidntDo={onFlagDidntDo}
         />
       )}
       {structural.length > 0 && (
@@ -814,6 +988,7 @@ function ResumePlanReview({ plan, drafts, busy, onDraft, onApply }: ResumePlanRe
           changes={structural}
           drafts={drafts}
           onDraft={onDraft}
+          onFlagDidntDo={onFlagDidntDo}
         />
       )}
       <div className="flex items-center gap-3">
@@ -839,9 +1014,18 @@ interface ChangeLaneProps {
   changes: ResumeChange[]
   drafts: Record<string, { checked: boolean; detail: string }>
   onDraft: (id: string, patch: { checked?: boolean; detail?: string }) => void
+  onFlagDidntDo: (change: ResumeChange) => void
 }
 
-function ChangeLane({ title, hint, chipClass, changes, drafts, onDraft }: ChangeLaneProps) {
+function ChangeLane({
+  title,
+  hint,
+  chipClass,
+  changes,
+  drafts,
+  onDraft,
+  onFlagDidntDo,
+}: ChangeLaneProps) {
   return (
     <div>
       <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
@@ -878,6 +1062,13 @@ function ChangeLane({ title, hint, chipClass, changes, drafts, onDraft }: Change
                         gap: {change.requirement}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => onFlagDidntDo(change)}
+                      className="ml-auto rounded border border-amber-900/60 px-1.5 py-0.5 text-[11px] text-amber-300 transition-colors hover:border-amber-700 hover:bg-amber-950/60"
+                    >
+                      I didn&apos;t do this
+                    </button>
                   </div>
                   <p className="mt-1 text-sm text-neutral-200">{change.summary}</p>
                   <textarea

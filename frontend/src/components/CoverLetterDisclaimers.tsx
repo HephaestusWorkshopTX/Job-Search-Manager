@@ -6,6 +6,8 @@ interface CoverLetterDisclaimersProps {
   onDraftClaimChange: (value: string) => void
   busy: boolean
   canRevise: boolean
+  fixButtonLabel?: string
+  fixingButtonLabel?: string
   onSaveOnly: (phrase: string) => Promise<void>
   onSaveAndFixDraft: (phrase: string) => Promise<void>
   onRemove: (phrase: string) => Promise<void>
@@ -18,6 +20,8 @@ export function CoverLetterDisclaimers({
   onDraftClaimChange,
   busy,
   canRevise,
+  fixButtonLabel = 'Save & remove from draft',
+  fixingButtonLabel = 'Updating draft…',
   onSaveOnly,
   onSaveAndFixDraft,
   onRemove,
@@ -100,7 +104,7 @@ export function CoverLetterDisclaimers({
               onClick={() => void handleSaveAndFix()}
               className="rounded-md bg-amber-600 px-2.5 py-1 font-medium text-neutral-950 transition-colors hover:bg-amber-500 active:bg-amber-700 disabled:opacity-50"
             >
-              {submitting === 'fix' ? 'Updating draft…' : 'Save & remove from draft'}
+              {submitting === 'fix' ? fixingButtonLabel : fixButtonLabel}
             </button>
           )}
           <span className="text-neutral-500">
