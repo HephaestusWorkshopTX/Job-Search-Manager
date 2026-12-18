@@ -19,6 +19,7 @@ for _env_candidate in (Path.cwd() / ".env", Path(__file__).resolve().parents[2] 
 from app.api import applications, blocked, gmail, listings, materials, profile, settings, threads, tracked_orgs  # noqa: E402
 from app.db import init_db  # noqa: E402
 from app.scheduler import start_scheduler, stop_scheduler  # noqa: E402
+from app.services.recovery import recover_interrupted_jobs  # noqa: E402
 
 WEB_DIR = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"))
 
@@ -26,6 +27,7 @@ WEB_DIR = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    recover_interrupted_jobs()
     start_scheduler()
     yield
     stop_scheduler()
