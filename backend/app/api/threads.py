@@ -6,6 +6,7 @@ from app.models import (
     Application,
     MailSource,
     Message,
+    MessageDirection,
     MessageRead,
     Thread,
     ThreadApplication,
@@ -13,6 +14,7 @@ from app.models import (
     ThreadUpdate,
     utcnow,
 )
+from app.services.gmail.linking import _clean_mail_text, apply_stage_signal
 
 router = APIRouter(prefix="/threads", tags=["threads"])
 
@@ -134,6 +136,28 @@ def update_thread(
                     )
                 )
             thread.application_id = new_app_id
+            # Apply any inbound stage signal (e.g., rejection / interview) from
+            # the thread's messages when linking it to an application.
+            inbound_msgs = session.exec(
+                select(Message)
+                .where(
+                    Message.thread_id == thread.id,
+                    Message.direction == MessageDirection.INBOUND,
+                )
+                .order_by(Message.sent_at.asc())
+            ).all()
+            if inbound_msgs:
+                for msg in inbound_msgs:
+                    combined = _clean_mail_text(
+                        f"{thread.subject or ''} {thread.snippet or ''} {(msg.body_text or '')[:3000]}"
+                    )
+                    apply_stage_signal(app, combined)
+            else:
+                apply_stage_signal(
+                    app,
+                    _clean_mail_text(f"{thread.subject or ''} {thread.snippet or ''}"),
+                )
+            session.add(app)
         else:
             # Unlink detaches the thread from every application.
             for row in session.exec(

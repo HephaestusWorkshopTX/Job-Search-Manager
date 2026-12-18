@@ -275,7 +275,12 @@ def _upsert_thread(
                 stats.linked += 1
         if thread.application_id is None:
             linked_id = suggest_application(
-                parsed.sender, parsed.subject, parsed.snippet or "", applications
+                parsed.sender,
+                parsed.subject,
+                parsed.snippet or "",
+                applications,
+                body_text=parsed.body_text or "",
+                tracked_orgs=tracked_orgs,
             )
             if linked_id is not None:
                 app = session.get(Application, linked_id)

@@ -217,7 +217,7 @@ describe('CoverLetterPanel', () => {
     })
   })
 
-  it('toggles Track changes inside Preview and puts Copy all inside Raw .md', () => {
+  it('toggles Show changes inside Preview (defaulting to Full diff) and puts Copy all inside Raw .md', () => {
     render(
       <CoverLetterPanel
         listing={BASE_LISTING}
@@ -232,12 +232,16 @@ describe('CoverLetterPanel', () => {
     )
 
     expect(screen.queryByRole('button', { name: 'Copy .md' })).not.toBeInTheDocument()
-    const trackSwitch = screen.getByRole('switch', { name: 'Track changes' })
-    expect(trackSwitch).toHaveAttribute('aria-checked', 'false')
+    const changesSwitch = screen.getByRole('switch', { name: 'Show changes' })
+    expect(changesSwitch).toHaveAttribute('aria-checked', 'false')
 
-    fireEvent.click(trackSwitch)
-    expect(trackSwitch).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(changesSwitch)
+    expect(changesSwitch).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByText(/1 change/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Full diff/i })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'Raw .md' }))
     expect(screen.getByRole('button', { name: 'Copy all' })).toBeInTheDocument()

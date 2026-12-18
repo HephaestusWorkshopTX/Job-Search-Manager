@@ -359,50 +359,14 @@ export function CoverLetterPanel({
   return (
     <div className="mt-4 flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void runGenerate(coverLetter?.status === 'done')}
-          disabled={anyCoverBusy || localBusy !== null}
-          className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-600 active:bg-emerald-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:opacity-50"
-        >
-          {coverRunning
-            ? COVER_STAGES[coverLetter?.stage ?? ''] ?? 'Writing cover letter…'
-            : coverLetter?.status === 'done'
-              ? 'Re-generate from scratch'
-              : 'Generate cover letter'}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (showDidntDo) {
-              setShowDidntDo(false)
-            } else {
-              openDidntDoWith()
-            }
-          }}
-          aria-expanded={showDidntDo}
-          className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
-        >
-          I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowStyleRules((v) => !v)}
-          aria-expanded={showStyleRules}
-          className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
-        >
-          Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
-        </button>
-
-        {coverLetter?.status === 'done' && coverLetter.markdown && (
+        {coverLetter?.status === 'done' && coverLetter.markdown ? (
           <>
             <button
               type="button"
               onClick={() => void runReview(editing ? draft : undefined)}
               disabled={anyCoverBusy || localBusy !== null}
               title="Critique your current draft for score, voice match, gaps, and overstatements without changing your text"
-              className="rounded-lg bg-sky-700 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-sky-600 active:bg-sky-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400 disabled:opacity-50"
+              className="rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-sky-500 active:bg-sky-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400 disabled:opacity-50"
             >
               {reviewRunning
                 ? 'Analyzing…'
@@ -415,9 +379,77 @@ export function CoverLetterPanel({
               onClick={() => setShowRevise((v) => !v)}
               aria-expanded={showRevise}
               disabled={anyCoverBusy || localBusy !== null}
-              className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-sm font-medium text-neutral-200 transition-colors hover:bg-neutral-800 active:bg-neutral-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400 disabled:opacity-50"
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500 active:bg-emerald-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:opacity-50"
             >
               {revisingRunning ? 'Revising…' : 'Revise with AI'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (showDidntDo) {
+                  setShowDidntDo(false)
+                } else {
+                  openDidntDoWith()
+                }
+              }}
+              aria-expanded={showDidntDo}
+              className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
+            >
+              I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowStyleRules((v) => !v)}
+              aria-expanded={showStyleRules}
+              className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+            >
+              Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runGenerate(true)}
+              disabled={anyCoverBusy || localBusy !== null}
+              title="Discard this draft structure and write a brand-new cover letter from scratch (current draft is saved to history)"
+              className="ml-auto rounded-lg border border-neutral-800 px-2.5 py-1.5 text-xs text-neutral-400 transition-colors hover:border-neutral-700 hover:bg-neutral-800 hover:text-neutral-200 disabled:opacity-50"
+            >
+              {coverRunning
+                ? COVER_STAGES[coverLetter?.stage ?? ''] ?? 'Writing cover letter…'
+                : 'Re-generate from scratch'}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => void runGenerate(false)}
+              disabled={anyCoverBusy || localBusy !== null}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500 active:bg-emerald-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:opacity-50"
+            >
+              {coverRunning
+                ? COVER_STAGES[coverLetter?.stage ?? ''] ?? 'Writing cover letter…'
+                : 'Generate cover letter'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (showDidntDo) {
+                  setShowDidntDo(false)
+                } else {
+                  openDidntDoWith()
+                }
+              }}
+              aria-expanded={showDidntDo}
+              className="rounded-lg border border-amber-900/70 bg-amber-950/25 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:border-amber-700 hover:bg-amber-950/50"
+            >
+              I didn&apos;t do this{missingSkills.length > 0 ? ` (${missingSkills.length})` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowStyleRules((v) => !v)}
+              aria-expanded={showStyleRules}
+              className="rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs font-medium text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+            >
+              Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
             </button>
           </>
         )}
@@ -639,7 +671,7 @@ export function CoverLetterPanel({
                           showDiff ? 'bg-amber-400' : 'bg-neutral-600'
                         }`}
                       />
-                      Track changes
+                      Show changes
                     </button>
                   )}
                 </>

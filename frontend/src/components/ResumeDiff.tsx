@@ -17,7 +17,7 @@ export function ResumeDiff({
   pageCount,
   emptyLabel = 'No content lines differ from the master resume. Switch to Full diff to inspect every line.',
 }: ResumeDiffProps) {
-  const [changesOnly, setChangesOnly] = useState(true)
+  const [changesOnly, setChangesOnly] = useState(false)
 
   const diff = useMemo(
     () => diffResumeLines(sourceText, tailoredMarkdown),

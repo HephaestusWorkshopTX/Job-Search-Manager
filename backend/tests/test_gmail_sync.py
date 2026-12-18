@@ -12,6 +12,7 @@ from app.models import (
     JobSource,
     MailSource,
     Message,
+    MessageDirection,
     SyncState,
     Thread,
     ThreadApplication,
@@ -770,3 +771,99 @@ def test_sync_rippling_position_label_links_each_application(
     assert join_ids == {app_a.id, app_b.id}
     # No duplicate applications were created for the confirmations.
     assert len(session.exec(select(Application)).all()) == 2
+
+
+def test_sync_links_and_rejects_exact_role_among_multiple_org_apps(
+    session: Session,
+) -> None:
+    """When an employer with 2+ active applications sends a polite rejection
+    naming one specific role in the body, sync links ONLY that application and
+    marks ONLY that application REJECTED."""
+    org = TrackedOrg(name="State University", domain="stateu.edu")
+    app_keep = Application(
+        company="State University",
+        role="Academic Project Manager",
+        stage=ApplicationStage.APPLIED,
+    )
+    app_rej = Application(
+        company="State University",
+        role="Academic Support Specialist – Undergraduate Services",
+        stage=ApplicationStage.APPLIED,
+    )
+    session.add(org)
+    session.add(app_keep)
+    session.add(app_rej)
+    session.commit()
+    session.refresh(app_keep)
+    session.refresh(app_rej)
+
+    rej_body = (
+        "Dear Alex Rivera,\n\n"
+        "After careful review and consideration of the applications received "
+        "for the position of Academic Support Specialist – Undergraduate Services, "
+        "Posting Number S07401P, the hiring department selected candidates whose "
+        "qualifications appear to most closely match the requirements of the "
+        "position. We wish you future success in fulfilling your personal and "
+        "professional goals."
+    )
+    thread = _thread(
+        "t-rej-multi",
+        _gmail_message(
+            "m-rej-multi",
+            "t-rej-multi",
+            "jobs@stateu.edu",
+            "Your Application with StateU",
+            rej_body,
+        ),
+    )
+    client = FakeGmailClient(["m-rej-multi"], {"t-rej-multi": thread})
+    stats = run_sync(session, client=client)
+
+    assert stats.linked == 1
+    stored = session.exec(select(Thread)).one()
+    assert stored.application_id == app_rej.id
+
+    session.refresh(app_keep)
+    session.refresh(app_rej)
+    assert app_keep.stage == ApplicationStage.APPLIED
+    assert app_rej.stage == ApplicationStage.REJECTED
+
+
+def test_manual_thread_link_applies_rejection_stage_signal(
+    client, session: Session
+) -> None:
+    app = Application(
+        company="Sample Labs",
+        role="Systems Analyst",
+        stage=ApplicationStage.APPLIED,
+    )
+    thread = Thread(
+        source=MailSource.ATS,
+        subject="Update on your application",
+        counterpart="jobs@samplelabs.example",
+        provider_thread_id="t-manual-rej",
+        snippet="After careful review...",
+    )
+    session.add(app)
+    session.add(thread)
+    session.commit()
+    session.refresh(app)
+    session.refresh(thread)
+
+    session.add(
+        Message(
+            thread_id=thread.id,
+            external_id="m-manual-rej",
+            direction=MessageDirection.INBOUND,
+            sender="jobs@samplelabs.example",
+            body_text="We wanted to inform you that the position of Systems Analyst has been filled by another candidate.",
+        )
+    )
+    session.commit()
+
+    resp = client.patch(
+        f"/api/threads/{thread.id}", json={"application_id": app.id}
+    )
+    assert resp.status_code == 200
+    session.refresh(app)
+    assert app.stage == ApplicationStage.REJECTED

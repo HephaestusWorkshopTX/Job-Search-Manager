@@ -8,7 +8,9 @@ match requires exactly one candidate. Matching signals, in order:
 2. Normalized company name appears in subject/snippet text.
 """
 
+import html
 import re
+from typing import Sequence
 
 from sqlmodel import Session
 
@@ -28,30 +30,99 @@ from app.services.gmail.rules import (
 from app.services.text import clean_title
 
 
+def _clean_mail_text(value: str) -> str:
+    """Decode HTML entities (&nbsp; etc.) and normalize non-breaking spaces."""
+    if not value:
+        return ""
+    return html.unescape(value).replace("\xa0", " ")
+
+
+def _role_disambiguate(
+    candidates: list[Application], subject: str, full_text: str
+) -> int | None:
+    """Narrow multiple applications at the same company down to one using
+    role-title evidence in the subject/body. Precision over recall: returns
+    an id only when exactly one candidate matches."""
+    norm_full = _norm_text(full_text)
+    if norm_full:
+        # 1. Exact normalized role-title substring match in the email body/subject
+        #    (handles titles with en-dashes, colons, or department suffixes).
+        direct = [
+            app
+            for app in candidates
+            if len(_norm_text(app.role)) >= 6 and _norm_text(app.role) in norm_full
+        ]
+        if len(direct) == 1:
+            return direct[0].id
+        if len(direct) > 1:
+            # Prefer the most specific (longest) title when one is a prefix of another.
+            best_len = max(len(_norm_text(a.role)) for a in direct)
+            longest = [a for a in direct if len(_norm_text(a.role)) == best_len]
+            if len(longest) == 1:
+                return longest[0].id
+
+    # 2. Fallback: extract role via structured patterns and fuzzy-match.
+    extracted = clean_title(_extract_role(subject, full_text)) or None
+    if extracted:
+        by_role = [app for app in candidates if _role_match(app.role, extracted)]
+        if len(by_role) == 1:
+            return by_role[0].id
+    return None
+
+
 def suggest_application(
     from_header: str,
     subject: str,
     snippet: str,
     applications: list[Application],
+    body_text: str = "",
+    tracked_orgs: Sequence[TrackedOrg] = (),
 ) -> int | None:
     domain_labels = sender_domain_labels(from_header)
-    text = f"{subject} {snippet}".lower()
+    clean_subject = _clean_mail_text(subject)
+    clean_snippet = _clean_mail_text(snippet)
+    clean_body = _clean_mail_text(body_text)[:3000]
+    full_text = f"{clean_subject} {clean_snippet} {clean_body}"
+    text = full_text.lower()
     compact_text = "".join(ch for ch in text if ch.isalnum())
 
-    matches: set[int] = set()
-    for app in applications:
-        normalized = normalize_company_name(app.company)
-        if not normalized:
-            continue
-        compact_company = normalized.replace(" ", "")
-        if (
-            normalized in text
-            or (len(compact_company) >= 4 and compact_company in compact_text)
-            or set(normalized.split()) & domain_labels
-        ):
-            matches.add(app.id)
+    matched_apps: dict[int, Application] = {}
 
-    return matches.pop() if len(matches) == 1 else None
+    # 1. TrackedOrg sender-domain match (e.g., jobs@stateu.edu → "State U")
+    if tracked_orgs:
+        org = _sender_tracked_org(from_header, list(tracked_orgs))
+        if org is not None:
+            for app in _company_candidates(org.name, applications):
+                if app.id is not None:
+                    matched_apps[app.id] = app
+
+    # 2. Direct company name / sender-domain-label match
+    if not matched_apps:
+        display_co = _display_company(from_header)
+        for app in applications:
+            if app.id is None:
+                continue
+            normalized = normalize_company_name(app.company)
+            if not normalized:
+                continue
+            compact_company = normalized.replace(" ", "")
+            if (
+                normalized in text
+                or (len(compact_company) >= 4 and compact_company in compact_text)
+                or (len(compact_company) >= 4 and compact_company in domain_labels)
+                or set(normalized.split()) & domain_labels
+            ):
+                matched_apps[app.id] = app
+        if not matched_apps and display_co:
+            for app in _company_candidates(display_co, applications):
+                if app.id is not None:
+                    matched_apps[app.id] = app
+
+    if len(matched_apps) == 1:
+        return next(iter(matched_apps))
+    if len(matched_apps) > 1:
+        return _role_disambiguate(list(matched_apps.values()), clean_subject, full_text)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -72,10 +143,19 @@ _CONFIRMATION_RE = re.compile(
 
 _REJECTION_RE = re.compile(
     r"unfortunately|not (?:be )?moving forward|other candidates|"
-    r"will not be moving|regret to inform|regrettably|not selected|"
-    r"decided (?:not|to move)|no longer (?:be )?(?:considering|moving)|"
+    r"will not be moving|won['’]t be moving|cannot move forward|can['’]t move forward|"
+    r"not (?:be )?(?:advancing|proceeding) with your|"
+    r"regret to inform|regrettably|not selected|not been selected|not chosen|"
+    r"decided (?:not|to move|to pursue)|chosen to (?:move forward|proceed|pursue)|"
+    r"no longer (?:be )?(?:considering|moving)|"
     r"no longer being considered|must inform you that your application|"
-    r"application is no longer",
+    r"application is no longer|"
+    r"unable to (?:offer you|move forward|advance|proceed|select)|"
+    r"(?:position|role|opening).{0,100}has been filled|filled by another candidate|"
+    r"(?:has |have |department |team |committee |we )(?:selected|chosen|identified)\s+"
+    r"(?:other\s+|another\s+)?candidates?\s+(?:whose|who|with|that|to\s+move|to\s+fill)|"
+    r"selected another candidate|"
+    r"wish you (?:all the best|every success|future success|continued success|the best of luck)",
     re.IGNORECASE,
 )
 
@@ -114,6 +194,17 @@ _ROLE_PATTERNS = (
     ),
     re.compile(
         r"application for (?:the )?(.+?)(?:\s+position)?(?:\s+at\b|[.,;])",
+        re.IGNORECASE,
+    ),
+    # "applications received for the position of X, Posting Number ..."
+    # or "the position of X has been filled"
+    re.compile(
+        r"(?:for|regarding|about)\s+the\s+(?:position|role)\s+of\s+(.+?)"
+        r"(?:,\s*(?:posting|req|job)\b|\s+has been\b|[.,;\n]|$)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"re:\s*(?:req\s*#?\s*[A-Z0-9-]+\s*[-–—]\s*)?(.+?)(?:\n|$)",
         re.IGNORECASE,
     ),
 )
@@ -172,9 +263,9 @@ _GENERIC_SUBJECT_RE = re.compile(
 
 
 def message_text(parsed: ParsedMessage) -> str:
-    """Subject + snippet + body head — confirmation phrasing often lives
-    only in the body ("Update on your application" subjects)."""
-    return (
+    """Subject + snippet + body head — confirmation/rejection phrasing often
+    lives only in the body ('Update on your application' subjects)."""
+    return _clean_mail_text(
         f"{parsed.subject or ''} {parsed.snippet or ''} "
         f"{(parsed.body_text or '')[:3000]}"
     )

@@ -742,7 +742,7 @@ export function ListingDetail({ listing: initial, onClose, onChanged }: ListingD
                                       showResumeDiff ? 'bg-amber-400' : 'bg-neutral-600'
                                     }`}
                                   />
-                                  Track changes
+                                  Show changes
                                 </button>
                               )}
                             </>
