@@ -288,6 +288,11 @@ class UserProfile(SQLModel, table=True):
     # free-text directives like "2 pages" / "one page".
     resume_length_limit: Optional[str] = None
     cover_letter_length_limit: Optional[str] = None
+    # Personal style rules pinned by the user from cover-letter revisions —
+    # injected into all future cover-letter generations, reviews, and revisions.
+    cover_letter_style_rules: Optional[list] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     updated_at: datetime = Field(default_factory=utcnow)
 
     @property
@@ -460,6 +465,7 @@ class ProfileRead(SQLModel):
     confirmed_skills: Optional[list[str]] = None
     resume_length_limit: Optional[str] = None
     cover_letter_length_limit: Optional[str] = None
+    cover_letter_style_rules: Optional[list[str]] = None
     updated_at: datetime
 
 
@@ -635,6 +641,18 @@ class CoverLetterReviseIn(SQLModel):
     instructions: str = ""
     use_review: bool = True
     markdown: Optional[str] = None
+
+
+class CoverLetterRestoreIn(SQLModel):
+    """Restore a specific snapshot from the listing's cover-letter history."""
+
+    draft_id: str
+
+
+class StyleRuleIn(SQLModel):
+    """Standing cover-letter writing rule saved to UserProfile."""
+
+    rule: str
 
 
 class ListingUpdate(SQLModel):

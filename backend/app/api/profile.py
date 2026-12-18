@@ -27,6 +27,7 @@ from app.models import (
     ProfileUpdate,
     ResumeMarkdownIn,
     ResumeRead,
+    StyleRuleIn,
     UserProfile,
     utcnow,
 )
@@ -231,6 +232,45 @@ def remove_confirmed_skill(
         restamp_fit_scores(session)
         session.refresh(profile)
     return {"confirmed_skills": profile.confirmed_skills or []}
+
+
+@router.post("/cover-letter-rules")
+def add_cover_letter_rule(
+    payload: StyleRuleIn, session: Session = Depends(get_session)
+) -> dict:
+    """Pin a standing cover-letter writing preference on the user's profile
+    so every future cover letter generation, review, and revision honors it."""
+    profile = _profile_for_write(session)
+    rule = " ".join(payload.rule.split())
+    if len(rule) < 3:
+        raise HTTPException(status_code=422, detail="style rule too short")
+    rules = [str(r) for r in (profile.cover_letter_style_rules or [])]
+    if not any(r.strip().lower() == rule.lower() for r in rules):
+        rules.append(rule)
+        profile.cover_letter_style_rules = rules
+        profile.updated_at = utcnow()
+        session.commit()
+        session.refresh(profile)
+    return {"cover_letter_style_rules": profile.cover_letter_style_rules or []}
+
+
+@router.delete("/cover-letter-rules")
+def remove_cover_letter_rule(
+    payload: StyleRuleIn, session: Session = Depends(get_session)
+) -> dict:
+    profile = _profile_or_404(session)
+    target = payload.rule.strip().lower()
+    rules = [
+        r
+        for r in (profile.cover_letter_style_rules or [])
+        if str(r).strip().lower() != target
+    ]
+    if len(rules) != len(profile.cover_letter_style_rules or []):
+        profile.cover_letter_style_rules = rules or None
+        profile.updated_at = utcnow()
+        session.commit()
+        session.refresh(profile)
+    return {"cover_letter_style_rules": profile.cover_letter_style_rules or []}
 
 
 @router.post("/resume", response_model=ProfileRead)
@@ -522,6 +562,63 @@ def resume_preview_docx(session: Session = Depends(get_session)) -> Response:
         media_type=resume_docx.DOCX_MIME,
         headers={
             "Content-Disposition": 'inline; filename="resume-preview.docx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+_LETTER_PREVIEW_SAMPLE = """Dear Hiring Team,
+
+This clean letter preview shows how your cover letters inherit the letterhead, contact strip, accent divider, and body typography from your master resume.
+
+When you generate or edit a cover letter for a specific listing, the exporter applies this same layout automatically and keeps the final PDF and Word document formatted to a single page.
+
+Any formatting tweaks you save to your master resume immediately carry over here so your resume and cover letter stay visually paired.
+
+Sincerely,
+{name}"""
+
+
+@router.get("/resume/letter-preview.docx")
+def resume_letter_preview_docx(
+    session: Session = Depends(get_session),
+) -> Response:
+    """Render a clean sample cover letter styled with the master .docx
+    resume's letterhead and typography for the in-profile Letter preview tab."""
+    profile = _profile_or_404(session)
+    from app.services import cover_letter_docx, resume_docx
+    from app.services.resume_integrity import extract_header_elements
+
+    template = resume_docx.template_path(profile)
+    if template is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Letter preview requires a .docx master resume — "
+                "upload one on the Profile page"
+            ),
+        )
+    source_resume = profile.resume_text or ""
+    hdr = extract_header_elements(source_resume) if source_resume else None
+    candidate_name = (
+        (hdr.name if hdr and hdr.name else "")
+        or (profile.full_name or "").strip()
+        or "Your Name"
+    )
+    sample_text = _LETTER_PREVIEW_SAMPLE.format(name=candidate_name)
+    try:
+        data = cover_letter_docx.cover_letter_to_docx(
+            sample_text, template, source_resume_text=source_resume
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"letter preview render failed: {exc}"
+        ) from exc
+    return Response(
+        content=data,
+        media_type=resume_docx.DOCX_MIME,
+        headers={
+            "Content-Disposition": 'inline; filename="letter-preview.docx"',
             "Cache-Control": "no-store",
         },
     )

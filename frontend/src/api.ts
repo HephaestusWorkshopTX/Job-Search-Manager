@@ -228,6 +228,11 @@ export const api = {
         ...(opts.markdown !== undefined ? { markdown: opts.markdown } : {}),
       }),
     }),
+  restoreCoverLetterDraft: (id: number, draftId: string) =>
+    request<JobListing>(`/listings/${id}/cover-letter/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ draft_id: draftId }),
+    }),
   saveListing: (id: number) =>
     request<Application>(`/listings/${id}/save`, { method: 'POST' }),
   dismissListing: (id: number) =>
@@ -257,6 +262,7 @@ export const api = {
   restoreResumeBackup: () =>
     request<UserProfile>('/profile/resume/restore', { method: 'POST' }),
   resumePreviewUrl: () => '/api/profile/resume/preview.docx',
+  resumeLetterPreviewUrl: () => '/api/profile/resume/letter-preview.docx',
   resumeFormatReport: () =>
     request<{ is_docx: boolean; findings: FormatFinding[] }>(
       '/profile/resume/format-report',
@@ -322,6 +328,16 @@ export const api = {
     request<{ confirmed_skills: string[] }>('/profile/confirmed-skills', {
       method: 'DELETE',
       body: JSON.stringify({ phrase }),
+    }),
+  addCoverLetterRule: (rule: string) =>
+    request<{ cover_letter_style_rules: string[] }>('/profile/cover-letter-rules', {
+      method: 'POST',
+      body: JSON.stringify({ rule }),
+    }),
+  removeCoverLetterRule: (rule: string) =>
+    request<{ cover_letter_style_rules: string[] }>('/profile/cover-letter-rules', {
+      method: 'DELETE',
+      body: JSON.stringify({ rule }),
     }),
   getLlmSettings: () => request<LLMSettings>('/profile/llm'),
   saveLlmSettings: (providers: {

@@ -24,7 +24,8 @@ from app.models import (
 )
 
 _MAX_REFS = 3
-_CHARS_PER_REF = 3000
+_CHARS_PER_REF = 1500
+_COVER_LETTER_CHARS_PER_REF = 3600
 _MIN_TEXT_CHARS = 200
 # Real sent documents outrank generated drafts as voice samples.
 _ORIGIN_RANK = {
@@ -34,6 +35,27 @@ _ORIGIN_RANK = {
 }
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _SALUTATION_RE = re.compile(r"^dear\b", re.IGNORECASE)
+
+
+def _excerpt_preserving_edges(text: str, max_chars: int = _CHARS_PER_REF) -> str:
+    """Return `text` intact when within `max_chars`; otherwise keep the
+    opening paragraphs AND the closing/sign-off paragraphs so voice studies
+    always see how the author opens AND closes a letter."""
+    cleaned = text.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    tail_budget = min(700, max_chars // 4)
+    head_budget = max_chars - tail_budget - 12
+    head = cleaned[:head_budget]
+    # Trim head cleanly at a paragraph or sentence boundary when possible.
+    para_break = head.rfind("\n")
+    if para_break > head_budget // 2:
+        head = head[:para_break].rstrip()
+    tail = cleaned[-tail_budget:]
+    tail_break = tail.find("\n")
+    if 0 < tail_break < tail_budget // 2:
+        tail = tail[tail_break + 1 :].lstrip()
+    return f"{head}\n[...]\n{tail}"
 
 
 def _tokens(text: str | None) -> set[str]:
@@ -103,19 +125,18 @@ def style_references_with_names(
 
     top = sorted(candidates, key=sort_key)[:limit]
     label = "resumes" if kind == MaterialKind.RESUME else "cover letters"
-    parts = [
-        "Style references — past "
-        f"{label} I actually wrote or sent. Match their voice, phrasing "
-        "patterns, and level of detail; reuse accurate project "
-        "descriptions where relevant. Do NOT copy content that does "
-        "not apply to this job:"
-    ]
+    parts: list[str] = [f"Style references ({label}):"]
     names: list[str] = []
     for i, m in enumerate(top, 1):
         names.append(m.filename)
         meta = ", ".join(x for x in (m.role, m.company) if x) or m.filename
         header = f"--- Reference {i} ({meta}) ---"
-        parts.append(f"{header}\n{m.text.strip()[:_CHARS_PER_REF]}")
+        excerpt = (
+            _excerpt_preserving_edges(m.text, max_chars=_COVER_LETTER_CHARS_PER_REF)
+            if kind == MaterialKind.COVER_LETTER
+            else m.text.strip()[:_CHARS_PER_REF]
+        )
+        parts.append(f"{header}\n{excerpt}")
     return "\n\n".join(parts), names
 
 

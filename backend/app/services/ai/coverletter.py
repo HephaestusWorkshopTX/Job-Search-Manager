@@ -11,13 +11,14 @@ diff and revert cleanly.
 
 import hashlib
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.db import engine
-from app.models import JobListing, MaterialKind
+from app.models import JobListing, MaterialKind, UserProfile
 from app.services import material_refs
 from app.services.ai import LLMError, LLMNotConfigured, chat
 from app.services.ai.analysis import _extract_json
@@ -33,6 +34,7 @@ log = logging.getLogger(__name__)
 
 _MAX_DESC_CHARS = 40_000
 _MAX_RESUME_CHARS = 40_000
+MAX_DRAFT_HISTORY = 3
 
 
 def _now() -> str:
@@ -45,15 +47,64 @@ def draft_hash(text: str) -> str:
     return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:12]
 
 
+def push_history(
+    letter: dict[str, Any], source: str, notes: str = ""
+) -> list[dict[str, Any]]:
+    """Snapshot the current draft onto the front of `history`, deduplicating
+    identical consecutive bodies and capping at MAX_DRAFT_HISTORY (3)."""
+    existing = [
+        item for item in (letter.get("history") or []) if isinstance(item, dict)
+    ]
+    current = (letter.get("markdown") or "").strip()
+    if not current:
+        return existing[:MAX_DRAFT_HISTORY]
+    if existing and (existing[0].get("markdown") or "").strip() == current:
+        return existing[:MAX_DRAFT_HISTORY]
+    review = letter.get("review") or {}
+    score = (
+        review.get("overall_score")
+        if review.get("status") == "done"
+        and review.get("draft_hash") == draft_hash(current)
+        else None
+    )
+    entry: dict[str, Any] = {
+        "id": uuid.uuid4().hex[:8],
+        "markdown": current,
+        "source": source,
+        "notes": notes.strip(),
+        "score": score,
+        "word_count": len(current.split()),
+        "created_at": (
+            letter.get("edited_at")
+            or letter.get("revised_at")
+            or letter.get("generated_at")
+            or _now()
+        ),
+    }
+    return [entry, *existing][:MAX_DRAFT_HISTORY]
+
+
 def _set_status(listing: JobListing, payload: dict[str, Any]) -> None:
     listing.cover_letter = payload
 
 
 def _cover_error(listing: JobListing, message: str) -> None:
-    _set_status(
-        listing,
-        {"status": "error", "error": message, "generated_at": _now()},
-    )
+    existing_history = (listing.cover_letter or {}).get("history") or []
+    payload: dict[str, Any] = {
+        "status": "error",
+        "error": message,
+        "generated_at": _now(),
+    }
+    if existing_history:
+        payload["history"] = existing_history[:MAX_DRAFT_HISTORY]
+    _set_status(listing, payload)
+
+
+def _format_style_rules(rules: list[str] | None) -> str:
+    cleaned = [str(r).strip() for r in (rules or []) if str(r).strip()]
+    if not cleaned:
+        return "(none pinned yet)"
+    return "\n".join(f"- {r}" for r in cleaned)
 
 
 def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
@@ -64,6 +115,8 @@ def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
     style_text, ref_names = material_refs.style_references_with_names(
         session, MaterialKind.COVER_LETTER, listing=listing
     )
+    profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
+    style_rules = list(profile.cover_letter_style_rules or []) if profile else []
     tailored = listing.tailored_resume or {}
     effective_resume = (
         tailored.get("markdown")
@@ -78,6 +131,8 @@ def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
         "resume_fp": resume_fp,
         "style_text": style_text,
         "ref_names": ref_names,
+        "style_rules": style_rules,
+        "style_rules_text": _format_style_rules(style_rules),
         "today": today,
         "length_limit": _length_limit(
             session, "cover_letter_length_limit", DEFAULT_COVER_LETTER_LENGTH
@@ -85,7 +140,50 @@ def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
     }
 
 
+def _extract_voice_profile(style_text: str) -> str:
+    """Distill observable voice mechanics from the candidate's past cover
+    letters so the writer mirrors their real cadence instead of corporate
+    boilerplate."""
+    if not style_text.strip():
+        return ""
+    try:
+        return chat(
+            [
+                {
+                    "role": "system",
+                    "content": "You are a sharp literary editor studying an author's real writing voice. Output only concise bullet observations.",
+                },
+                {
+                    "role": "user",
+                    "content": render_prompt(
+                        "cover-letter-voice", style_references=style_text
+                    ),
+                },
+            ],
+            temperature=0.2,
+            timeout=180.0,
+        ).strip()
+    except (LLMError, LLMNotConfigured) as exc:
+        log.warning("voice profile extraction skipped: %s", exc)
+        return ""
+
+
 def _run(session: Session, listing: JobListing) -> None:
+    prior_letter = dict(listing.cover_letter or {})
+    history = (
+        push_history(
+            prior_letter,
+            source="revised" if prior_letter.get("revised_at") else "edited" if prior_letter.get("edited_at") else "generated",
+            notes=str(prior_letter.get("revision_notes") or ""),
+        )
+        if prior_letter.get("status") == "done" and prior_letter.get("markdown")
+        else [
+            item
+            for item in (prior_letter.get("history") or [])
+            if isinstance(item, dict)
+        ][:MAX_DRAFT_HISTORY]
+    )
+
     ctx = _letter_context(session, listing)
     if not ctx["description"]:
         _cover_error(
@@ -96,7 +194,30 @@ def _run(session: Session, listing: JobListing) -> None:
         _cover_error(listing, "no resume uploaded — add one in Profile first")
         return
 
-    _set_status(listing, {"status": "running", "stage": "writing", "started_at": _now()})
+    voice_profile = ""
+    if ctx["style_text"]:
+        _set_status(
+            listing,
+            {
+                "status": "running",
+                "stage": "studying_voice",
+                "started_at": _now(),
+                "history": history,
+            },
+        )
+        session.add(listing)
+        session.commit()
+        voice_profile = _extract_voice_profile(ctx["style_text"])
+
+    _set_status(
+        listing,
+        {
+            "status": "running",
+            "stage": "writing",
+            "started_at": _now(),
+            "history": history,
+        },
+    )
     session.add(listing)
     session.commit()
 
@@ -104,7 +225,7 @@ def _run(session: Session, listing: JobListing) -> None:
         [
             {
                 "role": "system",
-                "content": "You are an expert cover letter writer matching the candidate's authentic voice. Output only the letter.",
+                "content": "You ghostwrite cover letters so they sound unmistakably like the specific candidate in their own writing samples — never generic corporate AI prose. Output only the letter.",
             },
             {
                 "role": "user",
@@ -113,6 +234,9 @@ def _run(session: Session, listing: JobListing) -> None:
                     role=listing.title or "the open role",
                     company=listing.company or "your team",
                     today=ctx["today"],
+                    voice_profile=voice_profile
+                    or "(no past letters uploaded yet — write plainly, warmly, and concretely with zero corporate clichés)",
+                    style_rules=ctx["style_rules_text"],
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
                     style_references=ctx["style_text"]
@@ -121,7 +245,7 @@ def _run(session: Session, listing: JobListing) -> None:
                 ),
             },
         ],
-        temperature=0.4,
+        temperature=0.55,
         timeout=300.0,
     ).strip()
 
@@ -129,18 +253,20 @@ def _run(session: Session, listing: JobListing) -> None:
         _cover_error(listing, "cover letter generation returned empty output")
         return
 
-    _set_status(
-        listing,
-        {
-            "status": "done",
-            "markdown": letter,
-            "draft_hash": draft_hash(letter),
-            "resume_fingerprint": ctx["resume_fp"],
-            "references": ctx["ref_names"],
-            "word_count": len(letter.split()),
-            "generated_at": _now(),
-        },
-    )
+    payload: dict[str, Any] = {
+        "status": "done",
+        "markdown": letter,
+        "draft_hash": draft_hash(letter),
+        "resume_fingerprint": ctx["resume_fp"],
+        "references": ctx["ref_names"],
+        "voice_profile": voice_profile or None,
+        "word_count": len(letter.split()),
+        "generated_at": _now(),
+        "history": history,
+    }
+    if history:
+        payload["previous_markdown"] = history[0]["markdown"]
+    _set_status(listing, payload)
 
 
 def _str_list(val: Any) -> list[str]:
@@ -237,6 +363,7 @@ def _run_review(session: Session, listing: JobListing) -> None:
                     company=listing.company or "the employer",
                     word_count=str(len(draft.split())),
                     length_limit=ctx["length_limit"],
+                    style_rules=ctx["style_rules_text"],
                     draft_text=draft,
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
@@ -344,6 +471,7 @@ def _run_revise(
                     company=listing.company or "your team",
                     today=ctx["today"],
                     length_limit=ctx["length_limit"],
+                    style_rules=ctx["style_rules_text"],
                     instructions=clean_notes
                     or "Incorporate the review feedback while keeping the candidate's voice and tightening any weak phrasing.",
                     review_feedback=review_ctx,
@@ -367,7 +495,13 @@ def _run_revise(
         return
 
     updated = dict(listing.cover_letter or {})
+    history = push_history(
+        updated,
+        source="edited" if updated.get("edited_at") else "revised" if updated.get("revised_at") else "generated",
+        notes=str(updated.get("revision_notes") or ""),
+    )
     updated["status"] = "done"
+    updated["history"] = history
     updated["previous_markdown"] = draft
     updated["markdown"] = revised
     updated["draft_hash"] = draft_hash(revised)

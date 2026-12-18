@@ -147,6 +147,7 @@ export interface UserProfile {
   /** Length targets injected into the resume/cover-letter writer prompts. */
   resume_length_limit?: string | null
   cover_letter_length_limit?: string | null
+  cover_letter_style_rules?: string[] | null
   updated_at: string
 }
 
@@ -259,9 +260,19 @@ export interface CoverLetterRevisionState {
   error?: string
 }
 
+export interface CoverLetterDraftSnapshot {
+  id: string
+  markdown: string
+  source: 'generated' | 'edited' | 'revised' | 'restored' | string
+  notes?: string
+  score?: number | null
+  word_count?: number
+  created_at: string
+}
+
 export interface CoverLetter {
   status: 'running' | 'done' | 'error'
-  /** Which step is running — currently always 'writing'. */
+  /** Which step is running — 'studying_voice' or 'writing'. */
   stage?: string
   started_at?: string
   generated_at?: string
@@ -271,6 +282,10 @@ export interface CoverLetter {
   markdown?: string
   /** Snapshot immediately before the last AI revision (powers Diff + Revert). */
   previous_markdown?: string
+  /** Up to the 3 most recent previous drafts on this listing (newest first). */
+  history?: CoverLetterDraftSnapshot[]
+  /** Distilled voice notes extracted from the user's reference cover letters. */
+  voice_profile?: string | null
   draft_hash?: string
   revision_notes?: string
   /** Filenames of uploaded reference cover letters used as voice samples. */

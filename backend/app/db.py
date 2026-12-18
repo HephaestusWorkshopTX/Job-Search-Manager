@@ -95,6 +95,7 @@ def _migrate_sqlite(engine) -> None:
             "cover_letter_length_limit": "TEXT",
             "missing_skills": "TEXT",
             "confirmed_skills": "TEXT",
+            "cover_letter_style_rules": "TEXT",
         },
     }
     with engine.connect() as conn:

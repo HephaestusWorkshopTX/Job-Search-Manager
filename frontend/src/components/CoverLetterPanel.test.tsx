@@ -58,6 +58,7 @@ const BASE_LISTING: JobListing = {
 describe('CoverLetterPanel', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.spyOn(api, 'getProfile').mockResolvedValue(null)
   })
 
   it('edits draft inline and submits updated text via Save & Analyze', async () => {
@@ -117,6 +118,59 @@ describe('CoverLetterPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revert to prior draft' }))
     await waitFor(() => {
       expect(revertSpy).toHaveBeenCalledWith(42, BASE_LISTING.cover_letter?.previous_markdown)
+    })
+  })
+
+  it('pins a standing style rule and restores a draft snapshot from history', async () => {
+    const addRuleSpy = vi
+      .spyOn(api, 'addCoverLetterRule')
+      .mockResolvedValue({ cover_letter_style_rules: ['Keep openings direct'] })
+    const restoreSpy = vi
+      .spyOn(api, 'restoreCoverLetterDraft')
+      .mockResolvedValue(BASE_LISTING)
+
+    const withHistory: JobListing = {
+      ...BASE_LISTING,
+      cover_letter: {
+        ...BASE_LISTING.cover_letter!,
+        history: [
+          {
+            id: 'snap-1',
+            markdown: 'Earlier snapshot text',
+            source: 'edited',
+            word_count: 3,
+            created_at: '2026-12-17T00:00:00Z',
+          },
+        ],
+      },
+    }
+
+    render(
+      <CoverLetterPanel
+        listing={withHistory}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Style rules/i }))
+    fireEvent.change(screen.getByLabelText('New standing style rule'), {
+      target: { value: 'Keep openings direct' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Pin rule' }))
+
+    await waitFor(() => {
+      expect(addRuleSpy).toHaveBeenCalledWith('Keep openings direct')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await waitFor(() => {
+      expect(restoreSpy).toHaveBeenCalledWith(42, 'snap-1')
     })
   })
 })

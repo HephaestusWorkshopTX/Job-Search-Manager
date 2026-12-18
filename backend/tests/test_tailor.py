@@ -102,8 +102,10 @@ class TestResumeInputPreservation:
             "Acme University • Aug 2020 – May 2024 • Austin, TX\n"
             "- Built clinical data pipelines\n"
         )
-        session.add(UserProfile(email="alex@example.com", resume_text=raw))
+        profile = UserProfile(email="alex@example.com", resume_text=raw)
+        session.add(profile)
         session.commit()
+        session.refresh(profile)
 
         text, fp = _resume(session)
         assert "alex@example.com" in text
@@ -111,7 +113,6 @@ class TestResumeInputPreservation:
         assert "Aug 2020 – May 2024" in text
         assert "Acme University" in text
         assert "\n100000\n" not in text
-        expected_fp = fingerprint_resume_text(
-            clean_resume_text(raw.replace("\n100000\n", "\n"))
-        )
-        assert fp == expected_fp
+        # Fingerprint must match UserProfile.resume_fingerprint verbatim so
+        # freshly generated resumes/cover letters never flag as stale.
+        assert fp == profile.resume_fingerprint

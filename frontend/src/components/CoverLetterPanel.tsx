@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import type { JobListing } from '../types'
+import { CoverLetterHistoryBar } from './CoverLetterHistoryBar'
 import { CoverLetterReviewCard } from './CoverLetterReviewCard'
+import { CoverLetterStyleRules } from './CoverLetterStyleRules'
 import { ResumeDiff } from './ResumeDiff'
 
 interface CoverLetterPanelProps {
@@ -17,6 +19,11 @@ interface CoverLetterPanelProps {
 }
 
 type LetterView = 'preview' | 'diff' | 'raw'
+
+const COVER_STAGES: Record<string, string> = {
+  studying_voice: 'Studying your writing voice from reference letters…',
+  writing: 'Writing cover letter in your voice…',
+}
 
 export function CoverLetterPanel({
   listing,
@@ -40,13 +47,34 @@ export function CoverLetterPanel({
   const [saving, setSaving] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null)
   const [view, setView] = useState<LetterView>('preview')
+  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [showRevise, setShowRevise] = useState(false)
+  const [showStyleRules, setShowStyleRules] = useState(false)
+  const [showVoiceProfile, setShowVoiceProfile] = useState(false)
+  const [styleRules, setStyleRules] = useState<string[]>([])
+  const [ruleBusy, setRuleBusy] = useState(false)
   const [instructions, setInstructions] = useState('')
   const [useReview, setUseReview] = useState(true)
   const [copied, setCopied] = useState(false)
   const [materialSaving, setMaterialSaving] = useState(false)
   const [materialSaved, setMaterialSaved] = useState(false)
+  const [restoringId, setRestoringId] = useState<string | null>(null)
   const [localBusy, setLocalBusy] = useState<'generate' | 'review' | 'revise' | 'revert' | null>(null)
+
+  useEffect(() => {
+    let live = true
+    api
+      .getProfile()
+      .then((p) => {
+        if (live) setStyleRules(p?.cover_letter_style_rules ?? [])
+      })
+      .catch(() => {
+        // Non-fatal — style rules simply start empty.
+      })
+    return () => {
+      live = false
+    }
+  }, [])
 
   // Automatically reveal the word-level Diff whenever a fresh AI revision lands.
   const [lastRevisedAt, setLastRevisedAt] = useState<string | undefined>(
@@ -54,12 +82,19 @@ export function CoverLetterPanel({
   )
   if (coverLetter?.revised_at && coverLetter.revised_at !== lastRevisedAt) {
     setLastRevisedAt(coverLetter.revised_at)
-    if (coverLetter.previous_markdown) {
+    if (coverLetter.previous_markdown || (coverLetter.history?.length ?? 0) > 0) {
+      setSelectedHistoryId(coverLetter.history?.[0]?.id ?? null)
       setView('diff')
     }
   }
 
-  const hasPrevious = Boolean(coverLetter?.previous_markdown && coverLetter?.markdown)
+  const history = coverLetter?.history ?? []
+  const selectedSnapshot =
+    history.find((h) => h.id === selectedHistoryId) ?? history[0] ?? null
+  const diffBaseMarkdown =
+    selectedSnapshot?.markdown ?? coverLetter?.previous_markdown ?? null
+  const hasDiffBase = Boolean(diffBaseMarkdown && coverLetter?.markdown)
+
   const reviewStale = Boolean(
     coverLetter?.review?.status === 'done' &&
       coverLetter.review.draft_hash &&
@@ -147,7 +182,31 @@ export function CoverLetterPanel({
     }
   }
 
+  const restoreDraft = async (draftId: string) => {
+    setRestoringId(draftId)
+    setLocalBusy('revert')
+    onError(null)
+    setSaveFeedback(null)
+    try {
+      const updated = await api.restoreCoverLetterDraft(listing.id, draftId)
+      onListingUpdated(updated)
+      setEditing(false)
+      setView('preview')
+      setSaveFeedback('Restored selected draft (current version saved to history).')
+      onChanged?.()
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'restore failed')
+    } finally {
+      setRestoringId(null)
+      setLocalBusy(null)
+    }
+  }
+
   const revertToPrevious = async () => {
+    if (history.length > 0) {
+      await restoreDraft(history[0].id)
+      return
+    }
     if (!coverLetter?.previous_markdown) return
     setLocalBusy('revert')
     onError(null)
@@ -168,13 +227,40 @@ export function CoverLetterPanel({
     }
   }
 
+  const addStyleRule = async (rule: string) => {
+    setRuleBusy(true)
+    onError(null)
+    try {
+      const res = await api.addCoverLetterRule(rule)
+      setStyleRules(res.cover_letter_style_rules)
+      setSaveFeedback('Pinned as a standing style rule for all future cover letters.')
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'failed to save style rule')
+    } finally {
+      setRuleBusy(false)
+    }
+  }
+
+  const removeStyleRule = async (rule: string) => {
+    setRuleBusy(true)
+    onError(null)
+    try {
+      const res = await api.removeCoverLetterRule(rule)
+      setStyleRules(res.cover_letter_style_rules)
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'failed to remove style rule')
+    } finally {
+      setRuleBusy(false)
+    }
+  }
+
   const copyMarkdown = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text)
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } catch {
-      onError('Clipboard copy blocked — use View .md to copy manually.')
+      onError('Clipboard copy blocked — use Raw .md to copy manually.')
     }
   }
 
@@ -217,7 +303,7 @@ export function CoverLetterPanel({
           className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-600 active:bg-emerald-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:opacity-50"
         >
           {coverRunning
-            ? 'Writing cover letter…'
+            ? COVER_STAGES[coverLetter?.stage ?? ''] ?? 'Writing cover letter…'
             : coverLetter?.status === 'done'
               ? 'Re-generate from scratch'
               : 'Generate cover letter'}
@@ -248,7 +334,25 @@ export function CoverLetterPanel({
             </button>
           </>
         )}
+
+        <button
+          type="button"
+          onClick={() => setShowStyleRules((v) => !v)}
+          aria-expanded={showStyleRules}
+          className="ml-auto rounded-lg border border-neutral-800 bg-neutral-900/70 px-2.5 py-1.5 text-xs text-neutral-300 transition-colors hover:border-neutral-700 hover:bg-neutral-800"
+        >
+          Style rules{styleRules.length > 0 ? ` (${styleRules.length})` : ''}
+        </button>
       </div>
+
+      {showStyleRules && (
+        <CoverLetterStyleRules
+          rules={styleRules}
+          busy={ruleBusy}
+          onAdd={addStyleRule}
+          onRemove={removeStyleRule}
+        />
+      )}
 
       {saveFeedback && (
         <p role="status" aria-live="polite" className="text-xs text-emerald-400">
@@ -258,7 +362,7 @@ export function CoverLetterPanel({
 
       {coverRunning ? (
         <p role="status" aria-live="polite" className="text-sm text-neutral-400">
-          Writing cover letter…
+          {COVER_STAGES[coverLetter?.stage ?? ''] ?? 'Writing cover letter…'}
           {elapsed(coverLetter?.started_at) !== null &&
             ` · ${elapsed(coverLetter?.started_at)}s elapsed`}
         </p>
@@ -292,7 +396,7 @@ export function CoverLetterPanel({
 
           {showRevise && (
             <div className="flex flex-col gap-2.5 rounded-lg border border-neutral-800 bg-neutral-900/70 p-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor={`cl-revise-notes-${listing.id}`}
                   className="font-medium text-neutral-200"
@@ -300,7 +404,7 @@ export function CoverLetterPanel({
                   Revision instructions (optional)
                 </label>
                 <span className="text-neutral-500">
-                  Keeps your prior draft so you can diff or revert.
+                  Keeps up to 3 recent drafts so you can diff or restore anytime.
                 </span>
               </div>
               <textarea
@@ -327,7 +431,18 @@ export function CoverLetterPanel({
                     Tip: run Analyze draft first to feed specific critique notes into revision.
                   </span>
                 )}
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {instructions.trim().length >= 3 && (
+                    <button
+                      type="button"
+                      disabled={ruleBusy}
+                      onClick={() => void addStyleRule(instructions.trim())}
+                      className="rounded border border-sky-800/80 px-2.5 py-1 text-sky-300 transition-colors hover:bg-sky-950/60 disabled:opacity-50"
+                      title="Save this note to your Profile so every future cover letter follows it"
+                    >
+                      {ruleBusy ? 'Pinning…' : 'Pin as style rule'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowRevise(false)}
@@ -393,7 +508,7 @@ export function CoverLetterPanel({
               >
                 Edit
               </button>
-              {hasPrevious && (
+              {hasDiffBase && (
                 <button
                   type="button"
                   onClick={() => {
@@ -428,7 +543,7 @@ export function CoverLetterPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {hasPrevious && (
+              {hasDiffBase && (
                 <button
                   type="button"
                   onClick={() => void revertToPrevious()}
@@ -491,10 +606,31 @@ export function CoverLetterPanel({
                 {coverLetter.references.length === 1 ? '' : 's'}
               </span>
             )}
+            {coverLetter.voice_profile && (
+              <button
+                type="button"
+                onClick={() => setShowVoiceProfile((v) => !v)}
+                aria-expanded={showVoiceProfile}
+                className="rounded-full border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-neutral-300 transition-colors hover:border-sky-600 hover:text-sky-300"
+              >
+                {showVoiceProfile ? 'Hide voice notes' : 'Detected voice notes'}
+              </button>
+            )}
             {coverLetter.edited_at && (
               <span className="text-neutral-500">Hand-edited</span>
             )}
           </div>
+
+          {showVoiceProfile && coverLetter.voice_profile && (
+            <div className="rounded-lg border border-neutral-800 bg-neutral-900/60 p-3 text-xs leading-relaxed text-neutral-300">
+              <div className="mb-1 font-medium text-neutral-200">
+                Voice brief extracted from your reference letters
+              </div>
+              <pre className="whitespace-pre-wrap font-sans text-xs text-neutral-300">
+                {coverLetter.voice_profile}
+              </pre>
+            </div>
+          )}
 
           {coverStale && (
             <p className="text-xs text-amber-400">
@@ -541,20 +677,35 @@ export function CoverLetterPanel({
                 </span>
               </div>
             </div>
-          ) : view === 'diff' && coverLetter.previous_markdown ? (
+          ) : view === 'diff' && diffBaseMarkdown ? (
             <ResumeDiff
-              sourceText={coverLetter.previous_markdown}
+              sourceText={diffBaseMarkdown}
               tailoredMarkdown={coverLetter.markdown}
-              emptyLabel="No text differences from your prior draft."
+              emptyLabel="No text differences from the selected prior draft."
             />
           ) : view === 'raw' ? (
             <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-4 font-mono text-xs leading-relaxed text-neutral-300">
               {coverLetter.markdown}
             </pre>
           ) : (
-            <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-4">
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-5">
               {renderMarkdown(coverLetter.markdown)}
             </div>
+          )}
+
+          {history.length > 0 && (
+            <CoverLetterHistoryBar
+              history={history}
+              selectedId={selectedHistoryId}
+              busy={anyCoverBusy || localBusy !== null}
+              restoringId={restoringId}
+              onSelectDiff={(id) => {
+                setSelectedHistoryId(id)
+                setEditing(false)
+                setView('diff')
+              }}
+              onRestore={(id) => void restoreDraft(id)}
+            />
           )}
         </section>
       ) : (

@@ -26,7 +26,7 @@ from app.services import material_refs
 from app.services.ai import LLMError, LLMNotConfigured, chat
 from app.services.ai.analysis import _extract_json, _run_listing_analysis
 from app.services.ai.prompts import render_prompt
-from app.services.resume import clean_resume_text, fingerprint_resume_text
+from app.services.resume import resume_fingerprint
 
 log = logging.getLogger(__name__)
 
@@ -217,14 +217,16 @@ def _strip_extraction_noise(raw_text: str) -> str:
 
 
 def _resume(session: Session) -> tuple[str, str]:
-    """(full resume text, cleaned fingerprint) — writer prompts need the
+    """(full resume text, canonical fingerprint) — writer prompts need the
     real contact info, employers, dates, and section headings intact
     (clean_resume_text strips those for similarity scoring), while the
-    fingerprint stays aligned with match_analysis staleness."""
+    fingerprint MUST use the exact same `resume_fingerprint(profile.resume_text)`
+    as UserProfile.resume_fingerprint and match_analysis so generated
+    resumes/cover letters never falsely read as stale."""
     profile = session.exec(select(UserProfile)).first()
-    raw = _strip_extraction_noise(profile.resume_text or "") if profile else ""
-    cleaned = clean_resume_text(raw) if raw else ""
-    return raw, fingerprint_resume_text(cleaned)
+    source = (profile.resume_text or "") if profile else ""
+    raw = _strip_extraction_noise(source)
+    return raw, resume_fingerprint(source)
 
 
 DEFAULT_RESUME_LENGTH = "2 pages"

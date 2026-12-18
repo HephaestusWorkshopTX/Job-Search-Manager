@@ -436,3 +436,179 @@ class TestCoverLetterReviewAndRevise:
             ).status_code
             == 409
         )
+
+
+class TestHistoryVoiceStyleRulesAndFingerprint:
+    def test_tailor_resume_fingerprint_matches_profile_with_xml_noise(
+        self, session: Session
+    ) -> None:
+        from app.services.ai import tailor as tailor_mod
+
+        noisy_resume = "100000\n" + _SOURCE_RESUME
+        profile = UserProfile(
+            email="alex.rivera@example.com",
+            resume_text=noisy_resume,
+        )
+        session.add(profile)
+        session.commit()
+        session.refresh(profile)
+
+        raw, fp = tailor_mod._resume(session)
+        assert "100000" not in raw
+        assert fp == profile.resume_fingerprint
+
+    def test_reference_excerpt_preserves_opening_and_closing_signoff(self) -> None:
+        long_letter = (
+            "Dear Sample Health Team,\n\n"
+            + ("I led clinical software validation across teams. " * 90)
+            + "\n\nAll the best,\nAlex Rivera"
+        )
+        excerpt = material_refs._excerpt_preserving_edges(long_letter, max_chars=800)
+        assert len(excerpt) <= 820
+        assert excerpt.startswith("Dear Sample Health Team,")
+        assert "All the best,\nAlex Rivera" in excerpt
+
+    def test_generate_extracts_voice_profile_and_injects_style_rules(
+        self, session: Session, monkeypatch
+    ) -> None:
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_text=_SOURCE_RESUME,
+                cover_letter_style_rules=["Always sign off with All the best,"],
+            )
+        )
+        session.add(
+            ApplicationMaterial(
+                kind=MaterialKind.COVER_LETTER,
+                origin=MaterialOrigin.UPLOADED,
+                filename="Sample_CoverLetter.docx",
+                text=_SAMPLE_LETTER + " Detailed project narrative describing clinical leadership.",
+            )
+        )
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-voice-1",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-voice-1",
+            description="Manage clinical validation milestones and project timelines.",
+            status=ListingStatus.SAVED,
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+
+        prompts_seen: list[str] = []
+
+        def fake_chat(messages, **_kwargs):
+            prompts_seen.append(messages[-1]["content"])
+            if len(prompts_seen) == 1:
+                return "- Uses direct openings\n- Warm closing"
+            return _SAMPLE_LETTER
+
+        monkeypatch.setattr(cover_mod, "chat", fake_chat)
+        cover_mod._run(session, listing)
+
+        assert len(prompts_seen) == 2
+        assert "Uses direct openings" in prompts_seen[1]
+        assert "Always sign off with All the best," in prompts_seen[1]
+        assert listing.cover_letter["voice_profile"] == "- Uses direct openings\n- Warm closing"
+
+    def test_draft_history_caps_at_three_and_restores_snapshot(
+        self, client: TestClient, session: Session
+    ) -> None:
+        listing = JobListing(
+            source="linkedin",
+            external_id="cl-hist-1",
+            title="Clinical PM",
+            company="Sample Health",
+            url="https://example.com/jobs/cl-hist-1",
+            status=ListingStatus.SAVED,
+            cover_letter={
+                "status": "done",
+                "markdown": "Draft 1 body",
+                "draft_hash": cover_mod.draft_hash("Draft 1 body"),
+                "word_count": 3,
+            },
+        )
+        session.add(listing)
+        session.commit()
+        session.refresh(listing)
+
+        for n in (2, 3, 4, 5):
+            r = client.put(
+                f"/api/listings/{listing.id}/cover-letter",
+                json={"markdown": f"Draft {n} body"},
+            )
+            assert r.status_code == 200
+
+        cl = client.get(f"/api/listings/{listing.id}").json()["cover_letter"]
+        assert cl["markdown"] == "Draft 5 body"
+        assert len(cl["history"]) == 3
+        assert [h["markdown"] for h in cl["history"]] == [
+            "Draft 4 body",
+            "Draft 3 body",
+            "Draft 2 body",
+        ]
+
+        target_id = cl["history"][1]["id"]
+        restored = client.post(
+            f"/api/listings/{listing.id}/cover-letter/restore",
+            json={"draft_id": target_id},
+        )
+        assert restored.status_code == 200
+        restored_cl = restored.json()["cover_letter"]
+        assert restored_cl["markdown"] == "Draft 3 body"
+        assert restored_cl["history"][0]["markdown"] == "Draft 5 body"
+        assert len(restored_cl["history"]) == 3
+
+    def test_profile_style_rules_and_letter_preview_endpoint(
+        self, client: TestClient, session: Session, tmp_path, monkeypatch
+    ) -> None:
+        resume_dir = tmp_path / "resumes"
+        resume_dir.mkdir()
+        monkeypatch.setattr(resume_docx, "_RESUME_DIR", resume_dir)
+        _make_master(resume_dir / "cv.docx")
+
+        session.add(
+            UserProfile(
+                email="alex.rivera@example.com",
+                resume_filename="cv.docx",
+                resume_text=_SOURCE_RESUME,
+            )
+        )
+        session.commit()
+
+        add1 = client.post(
+            "/api/profile/cover-letter-rules",
+            json={"rule": "Use contractions naturally"},
+        )
+        assert add1.status_code == 200
+        assert add1.json()["cover_letter_style_rules"] == ["Use contractions naturally"]
+
+        # Case-insensitive dedupe
+        add2 = client.post(
+            "/api/profile/cover-letter-rules",
+            json={"rule": "use contractions naturally"},
+        )
+        assert add2.json()["cover_letter_style_rules"] == ["Use contractions naturally"]
+
+        prof = client.get("/api/profile").json()
+        assert prof["cover_letter_style_rules"] == ["Use contractions naturally"]
+
+        rem = client.request(
+            "DELETE",
+            "/api/profile/cover-letter-rules",
+            json={"rule": "Use contractions naturally"},
+        )
+        assert rem.status_code == 200
+        assert rem.json()["cover_letter_style_rules"] == []
+
+        prev = client.get("/api/profile/resume/letter-preview.docx")
+        assert prev.status_code == 200
+        assert prev.content[:2] == b"PK"
+        doc = Document(io.BytesIO(prev.content))
+        texts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        assert texts[0] == "Alex Rivera"
+        assert any("Dear Hiring Team," in t for t in texts)

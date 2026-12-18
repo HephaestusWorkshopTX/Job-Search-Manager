@@ -15,6 +15,7 @@ from app.models import (
     Application,
     ApplicationKind,
     ApplicationStage,
+    CoverLetterRestoreIn,
     CoverLetterReviewIn,
     CoverLetterReviseIn,
     JobListing,
@@ -33,8 +34,10 @@ from app.services.ai import llm_available
 from app.services.ai.analysis import analyze_listing
 from app.services.ai.embeddings import similarity_scores
 from app.services.ai.coverletter import (
+    MAX_DRAFT_HISTORY,
     draft_hash,
     generate_cover_letter,
+    push_history,
     review_cover_letter,
     revise_cover_letter,
 )
@@ -705,10 +708,27 @@ def generate_listing_cover_letter(
         raise HTTPException(status_code=404, detail="Listing not found")
     if not llm_available():
         raise HTTPException(status_code=503, detail="no LLM provider configured")
-    existing = listing.cover_letter or {}
+    existing = dict(listing.cover_letter or {})
     if existing.get("status") == "running" and not _stale_running(existing) and not force:
         return listing
-    listing.cover_letter = {"status": "running", "started_at": utcnow().isoformat()}
+    history = (
+        push_history(
+            existing,
+            source="edited" if existing.get("edited_at") else "revised" if existing.get("revised_at") else "generated",
+            notes=str(existing.get("revision_notes") or ""),
+        )
+        if existing.get("status") == "done" and existing.get("markdown")
+        else [
+            item
+            for item in (existing.get("history") or [])
+            if isinstance(item, dict)
+        ][:MAX_DRAFT_HISTORY]
+    )
+    listing.cover_letter = {
+        "status": "running",
+        "started_at": utcnow().isoformat(),
+        "history": history,
+    }
     session.add(listing)
     session.commit()
     session.refresh(listing)
@@ -722,17 +742,67 @@ def update_listing_cover_letter(
     payload: ResumeMarkdownIn,
     session: Session = Depends(get_session),
 ) -> JobListing:
-    """Persist hand edits to a generated cover letter."""
+    """Persist hand edits to a generated cover letter, keeping up to 3 prior
+    draft snapshots in `history`."""
     listing = session.get(JobListing, listing_id)
     if listing is None:
         raise HTTPException(status_code=404, detail="Listing not found")
     letter = dict(listing.cover_letter or {})
     if letter.get("status") != "done":
         raise HTTPException(status_code=409, detail="no cover letter to edit")
+    prev_text = (letter.get("markdown") or "").strip()
+    if prev_text and prev_text != payload.markdown.strip():
+        history = push_history(
+            letter,
+            source="edited" if letter.get("edited_at") else "revised" if letter.get("revised_at") else "generated",
+            notes=str(letter.get("revision_notes") or ""),
+        )
+        letter["history"] = history
+        if history:
+            letter["previous_markdown"] = history[0]["markdown"]
     letter["markdown"] = payload.markdown
     letter["draft_hash"] = draft_hash(payload.markdown)
     letter["word_count"] = len(payload.markdown.split())
     letter["edited_at"] = utcnow().isoformat()
+    listing.cover_letter = letter
+    session.add(listing)
+    session.commit()
+    session.refresh(listing)
+    return listing
+
+
+@router.post("/{listing_id}/cover-letter/restore", response_model=JobListingRead)
+def restore_listing_cover_letter(
+    listing_id: int,
+    payload: CoverLetterRestoreIn,
+    session: Session = Depends(get_session),
+) -> JobListing:
+    """Restore one of the stored recent drafts by `draft_id`, archiving the
+    current draft into the 3-slot history first."""
+    listing = session.get(JobListing, listing_id)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    letter = dict(listing.cover_letter or {})
+    history = [
+        item for item in (letter.get("history") or []) if isinstance(item, dict)
+    ]
+    target = next((h for h in history if h.get("id") == payload.draft_id), None)
+    if target is None or not target.get("markdown"):
+        raise HTTPException(status_code=404, detail="draft snapshot not found")
+    restored_text = str(target["markdown"])
+    updated_history = push_history(
+        letter,
+        source="edited" if letter.get("edited_at") else "revised" if letter.get("revised_at") else "generated",
+        notes=str(letter.get("revision_notes") or ""),
+    )
+    letter["status"] = "done"
+    letter["markdown"] = restored_text
+    letter["draft_hash"] = draft_hash(restored_text)
+    letter["word_count"] = len(restored_text.split())
+    letter["edited_at"] = utcnow().isoformat()
+    letter["history"] = updated_history
+    if updated_history:
+        letter["previous_markdown"] = updated_history[0]["markdown"]
     listing.cover_letter = letter
     session.add(listing)
     session.commit()
@@ -758,6 +828,16 @@ def review_listing_cover_letter(
     letter = dict(listing.cover_letter or {})
     incoming = (payload.markdown if payload and payload.markdown is not None else None)
     if incoming is not None and incoming.strip():
+        prev_text = (letter.get("markdown") or "").strip()
+        if prev_text and prev_text != incoming.strip():
+            history = push_history(
+                letter,
+                source="edited" if letter.get("edited_at") else "revised" if letter.get("revised_at") else "generated",
+                notes=str(letter.get("revision_notes") or ""),
+            )
+            letter["history"] = history
+            if history:
+                letter["previous_markdown"] = history[0]["markdown"]
         letter["status"] = "done"
         letter["markdown"] = incoming
         letter["draft_hash"] = draft_hash(incoming)
@@ -798,6 +878,16 @@ def revise_listing_cover_letter(
         raise HTTPException(status_code=503, detail="no LLM provider configured")
     letter = dict(listing.cover_letter or {})
     if payload.markdown is not None and payload.markdown.strip():
+        prev_text = (letter.get("markdown") or "").strip()
+        if prev_text and prev_text != payload.markdown.strip():
+            history = push_history(
+                letter,
+                source="edited" if letter.get("edited_at") else "revised" if letter.get("revised_at") else "generated",
+                notes=str(letter.get("revision_notes") or ""),
+            )
+            letter["history"] = history
+            if history:
+                letter["previous_markdown"] = history[0]["markdown"]
         letter["status"] = "done"
         letter["markdown"] = payload.markdown
         letter["draft_hash"] = draft_hash(payload.markdown)
