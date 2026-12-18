@@ -5,9 +5,7 @@ job discovery, a unified Gmail inbox, past application materials, and
 LLM-assisted analysis — skill match reports, tailored resumes with branded
 `.docx`/`.pdf` exports, and voice-matched cover letters.
 
-Rebuilt from scratch — the original Python CLI is preserved under
-[`archive/legacy-cli/`](archive/legacy-cli/). See [PLAN.md](PLAN.md) for
-architecture and roadmap.
+See [PLAN.md](PLAN.md) for architecture and roadmap.
 
 - [Features](#features)
   - [Dashboard and Tracked Pipeline](#dashboard-and-tracked-pipeline)
@@ -235,7 +233,6 @@ git config core.hooksPath .githooks
 | `prompts/` | LLM prompt templates loaded by `backend/app/services/ai/` |
 | `docs/screenshots/` | Synthetic demo screenshots embedded in this README |
 | `caddy/` | Bundled-Caddy Caddyfile |
-| `archive/legacy-cli/` | Original Python scraper CLI (reference only) |
 
 ---
 

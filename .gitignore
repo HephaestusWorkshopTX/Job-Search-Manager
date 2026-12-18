@@ -4,8 +4,6 @@
 res/config.json
 res/config.example.json
 config.json
-archive/legacy-cli/res/config.json
-archive/legacy-cli/res/config.example.json
 
 # Runtime data (SQLite, uploads, playwright profiles)
 data/
@@ -27,6 +25,3 @@ backend/.venv/
 # Node (frontend/ also has its own .gitignore)
 node_modules/
 dist/
-
-# Per-user legacy CLI config (may hold personal job-search settings)
-archive/legacy-cli/res/config.json

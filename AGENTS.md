@@ -4,9 +4,6 @@ Self-hosted job-search tracker: FastAPI + SQLite backend, React + Vite +
 Tailwind frontend, single container behind Caddy (STANDALONE bundled or
 EXTERNAL shared `media-network` proxy — see `PLAN.md`).
 
-The old Python CLI lives in `archive/legacy-cli/` — reference only, do not
-extend it.
-
 ## Finding code
 
 1. [docs/CODE-MAP.md](./docs/CODE-MAP.md) — modules and entrypoints.
@@ -51,10 +48,9 @@ extend it.
   lines for reusable components, ~300 lines for views; split when a file mixes
   distinct responsibilities); no `any`.
 - Every async control shows pending + settled (success/error) state.
-- SQLite DB and `data/` are gitignored runtime state; never commit `.env`,
-  `.pii-blocklist`, or `archive/legacy-cli/res/config.json` contents (may hold
-  keys or personal settings). Enable the repo pre-commit PII hook locally with
-  `git config core.hooksPath .githooks`.
+- SQLite DB and `data/` are gitignored runtime state; never commit `.env` or
+  `.pii-blocklist` (may hold keys or personal settings). Enable the repo
+  pre-commit PII hook locally with `git config core.hooksPath .githooks`.
 - LLM prompt templates live in `prompts/` and are loaded by
   `backend/app/services/ai/prompts.py`; keep `{placeholder}` convention.
 

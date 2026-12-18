@@ -50,7 +50,6 @@
 | Env template | `.env.example` |
 | PII/secrets guards | `.githooks/pre-commit`, `.githooks/check-pii.py`, `.github/workflows/pii-check.yml`, `.agents/rules/no-personal-info.md` |
 | LLM prompt library | `prompts/*.md` |
-| Legacy CLI (reference) | `archive/legacy-cli/` |
 
 ## Data flow
 

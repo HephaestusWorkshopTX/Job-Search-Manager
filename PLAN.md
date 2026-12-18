@@ -1,8 +1,7 @@
 # Job Search Manager — plan & architecture
 
 Self-hosted job-search tracker: web UI for managing applications across Gmail,
-LinkedIn, Indeed, and other sources. Rebuilt from scratch; the old Python CLI is
-preserved under `archive/legacy-cli/` for reference only.
+LinkedIn, Indeed, and other sources.
 
 ## Decisions (locked)
 
@@ -31,7 +30,6 @@ caddy/Caddyfile      bundled-Caddy route :3020 → jobsearch-manager:3020
 docker-compose.yml            app only (external media-network)
 docker-compose.standalone.yml bundled Caddy + local media-network
 deploy.sh            CADDY_STYLE dispatcher (STANDALONE default / EXTERNAL)
-archive/legacy-cli/  old Python CLI, kept for reference
 ```
 
 ## Data model
