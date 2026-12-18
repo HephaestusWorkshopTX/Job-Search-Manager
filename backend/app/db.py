@@ -96,6 +96,7 @@ def _migrate_sqlite(engine) -> None:
             "missing_skills": "TEXT",
             "confirmed_skills": "TEXT",
             "cover_letter_style_rules": "TEXT",
+            "resume_links": "TEXT",
         },
     }
     with engine.connect() as conn:

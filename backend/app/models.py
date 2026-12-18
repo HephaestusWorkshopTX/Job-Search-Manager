@@ -294,6 +294,11 @@ class UserProfile(SQLModel, table=True):
     cover_letter_style_rules: Optional[list] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Auto-extracted and user-managed links from the master resume (Linktree,
+    # portfolio, GitHub, ORCID, publications) with fetched context summaries.
+    resume_links: Optional[list] = Field(
+        default=None, sa_column=Column(JSON)
+    )
     updated_at: datetime = Field(default_factory=utcnow)
 
     @property
@@ -476,6 +481,7 @@ class ProfileRead(SQLModel):
     resume_length_limit: Optional[str] = None
     cover_letter_length_limit: Optional[str] = None
     cover_letter_style_rules: Optional[list[str]] = None
+    resume_links: Optional[list[dict]] = None
     updated_at: datetime
 
 
@@ -663,6 +669,29 @@ class StyleRuleIn(SQLModel):
     """Standing cover-letter writing rule saved to UserProfile."""
 
     rule: str
+
+
+class ResumeLinkAddIn(SQLModel):
+    """Add a manual profile/portfolio/publication link for context enrichment."""
+
+    url: str
+    label: Optional[str] = None
+
+
+class ResumeLinkUpdateIn(SQLModel):
+    """Toggle or edit an extracted/saved resume link entry."""
+
+    url: str
+    enabled: Optional[bool] = None
+    label: Optional[str] = None
+    summary: Optional[str] = None
+
+
+class ResumeLinkRefreshIn(SQLModel):
+    """Refresh all enabled links (url=None) or a single link."""
+
+    url: Optional[str] = None
+    reset_summary: bool = False
 
 
 class ListingUpdate(SQLModel):

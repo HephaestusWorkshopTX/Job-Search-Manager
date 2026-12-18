@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     HTTPException,
@@ -14,7 +15,7 @@ from fastapi import (
 )
 from sqlmodel import Session, select
 
-from app.db import DATA_DIR, get_session
+from app.db import DATA_DIR, engine, get_session
 from app.models import (
     JobListing,
     ListingStatus,
@@ -25,12 +26,16 @@ from app.models import (
     NormalizeIn,
     ProfileRead,
     ProfileUpdate,
+    ResumeLinkAddIn,
+    ResumeLinkRefreshIn,
+    ResumeLinkUpdateIn,
     ResumeMarkdownIn,
     ResumeRead,
     StyleRuleIn,
     UserProfile,
     utcnow,
 )
+from app.services import resume_links as link_svc
 from app.services.ai.analysis import restamp_fit_scores
 from app.services.gmail import tokens
 from app.services.jobsources.role import is_excluded_title, parse_excluded_keywords
@@ -273,9 +278,118 @@ def remove_cover_letter_rule(
     return {"cover_letter_style_rules": profile.cover_letter_style_rules or []}
 
 
+def _fetch_links_worker(
+    target_urls: list[str] | None = None, *, reset_summary: bool = False
+) -> None:
+    """Background worker: fetch enabled resume links and store extracted context."""
+    target_keys = (
+        {link_svc._url_key(u) for u in target_urls if u}
+        if target_urls is not None
+        else None
+    )
+    with Session(engine) as session:
+        profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
+        if profile is None or not profile.resume_links:
+            return
+        items = [dict(x) for x in profile.resume_links if isinstance(x, dict)]
+        to_fetch: list[tuple[int, dict]] = []
+        for idx, item in enumerate(items):
+            url = str(item.get("url") or "")
+            if not url:
+                continue
+            if target_keys is not None:
+                if link_svc._url_key(url) not in target_keys:
+                    continue
+            elif not item.get("enabled", True):
+                continue
+            elif item.get("status") == "skipped":
+                continue
+            if reset_summary:
+                item["user_edited"] = False
+            to_fetch.append((idx, dict(item)))
+
+    if not to_fetch:
+        return
+
+    # Fetch outside the DB session so SQLite isn't locked during network I/O.
+    fetched_by_key: dict[str, dict] = {}
+    for _, item in to_fetch:
+        result = link_svc.fetch_link_entry(item)
+        fetched_by_key[link_svc._url_key(str(result.get("url") or ""))] = result
+
+    with Session(engine) as session:
+        profile = session.exec(select(UserProfile).order_by(UserProfile.id)).first()
+        if profile is None or not profile.resume_links:
+            return
+        updated: list[dict] = []
+        context_changed = False
+        for existing in profile.resume_links:
+            if not isinstance(existing, dict):
+                continue
+            key = link_svc._url_key(str(existing.get("url") or ""))
+            if key in fetched_by_key:
+                new_item = fetched_by_key[key]
+                # Preserve any toggle/edit made while the fetch was in flight.
+                new_item["enabled"] = existing.get("enabled", True)
+                if existing.get("user_edited") and not reset_summary:
+                    new_item["summary"] = existing.get("summary", "")
+                    new_item["user_edited"] = True
+                if str(new_item.get("summary") or "") != str(existing.get("summary") or ""):
+                    context_changed = True
+                updated.append(new_item)
+            else:
+                updated.append(dict(existing))
+        profile.resume_links = updated
+        profile.updated_at = utcnow()
+        session.add(profile)
+        if context_changed:
+            _mark_scores_stale(session)
+        session.commit()
+
+
+def _extract_and_queue_links(
+    profile: UserProfile,
+    filename: str | None,
+    data: bytes | None,
+    text: str | None,
+    background_tasks: BackgroundTasks,
+    *,
+    force_refresh: bool = False,
+) -> list[str]:
+    """Extract links from resume + profile URLs, merge into profile.resume_links,
+    auto-fill empty linkedin_url/portfolio_url, and queue background fetch."""
+    extracted = link_svc.extract_resume_links(filename, data, text)
+    extra: list[tuple[str, str]] = []
+    if profile.portfolio_url:
+        extra.append((profile.portfolio_url, "Portfolio"))
+    if profile.linkedin_url:
+        extra.append((profile.linkedin_url, "LinkedIn"))
+
+    merged = link_svc.merge_resume_links(profile.resume_links, extracted, extra_urls=extra)
+    link_svc.populate_profile_urls(profile, merged)
+
+    pending_urls: list[str] = []
+    for item in merged:
+        if not item.get("enabled", True):
+            continue
+        if item.get("status") == "skipped":
+            continue
+        if force_refresh or item.get("status") in ("pending", "error", None):
+            item["status"] = "fetching"
+            item["error"] = None
+            pending_urls.append(str(item["url"]))
+
+    profile.resume_links = merged
+    if pending_urls:
+        background_tasks.add_task(_fetch_links_worker, pending_urls)
+    return pending_urls
+
+
 @router.post("/resume", response_model=ProfileRead)
 async def upload_resume(
-    file: UploadFile = File(...), session: Session = Depends(get_session)
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
 ) -> UserProfile:
     data = await file.read()
     if len(data) > _MAX_RESUME_BYTES:
@@ -308,6 +422,7 @@ async def upload_resume(
     profile.resume_text = text
     profile.resume_uploaded_at = utcnow()
     profile.updated_at = utcnow()
+    _extract_and_queue_links(profile, filename, data, text, background_tasks)
     session.add(profile)
 
     # A changed resume invalidates cached match scores — mark scored
@@ -390,6 +505,7 @@ def download_resume_backup(
 
 @router.post("/resume/restore", response_model=ProfileRead)
 def restore_resume_backup(
+    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
 ) -> UserProfile:
     """Roll the master .docx back to the original uploaded version
@@ -418,6 +534,13 @@ def restore_resume_backup(
         )
     except ValueError:
         pass
+    _extract_and_queue_links(
+        profile,
+        profile.resume_filename or "resume.docx",
+        backup_bytes,
+        profile.resume_text,
+        background_tasks,
+    )
     profile.updated_at = utcnow()
     if profile.resume_text != old_text:
         _mark_scores_stale(session)
@@ -453,6 +576,185 @@ def delete_resume(session: Session = Depends(get_session)) -> UserProfile:
         if listing.score_version is not None:
             listing.score_version = None
             session.add(listing)
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    return profile
+
+
+@router.post("/links/extract", response_model=ProfileRead)
+def extract_profile_links(
+    background_tasks: BackgroundTasks,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> UserProfile:
+    """Scan the currently uploaded resume (plus profile URLs) for links,
+    save them on the profile, and fetch their public context in the background."""
+    profile = _profile_for_write(session)
+    filename = profile.resume_filename
+    data: bytes | None = None
+    if filename:
+        safe = _SAFE_NAME_RE.sub("_", filename)[:120] or "resume"
+        path = _RESUME_DIR / safe
+        if path.is_file():
+            try:
+                data = path.read_bytes()
+            except OSError:
+                data = None
+    _extract_and_queue_links(
+        profile,
+        filename,
+        data,
+        profile.resume_text,
+        background_tasks,
+        force_refresh=force,
+    )
+    profile.updated_at = utcnow()
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    return profile
+
+
+@router.post("/links/refresh", response_model=ProfileRead)
+def refresh_profile_links(
+    background_tasks: BackgroundTasks,
+    payload: ResumeLinkRefreshIn | None = None,
+    session: Session = Depends(get_session),
+) -> UserProfile:
+    """Re-fetch public context for one saved link or all enabled links."""
+    profile = _profile_for_write(session)
+    items = [dict(x) for x in (profile.resume_links or []) if isinstance(x, dict)]
+    target_key = (
+        link_svc._url_key(link_svc.normalize_url(payload.url) or payload.url)
+        if payload and payload.url
+        else None
+    )
+    reset_summary = bool(payload and payload.reset_summary)
+
+    pending: list[str] = []
+    for item in items:
+        url = str(item.get("url") or "")
+        if not url:
+            continue
+        if target_key is not None:
+            if link_svc._url_key(url) != target_key:
+                continue
+        elif not item.get("enabled", True):
+            continue
+        if link_svc._is_auth_walled(url):
+            item["status"] = "skipped"
+            continue
+        item["status"] = "fetching"
+        item["error"] = None
+        if reset_summary:
+            item["user_edited"] = False
+        pending.append(url)
+
+    profile.resume_links = items
+    profile.updated_at = utcnow()
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    if pending:
+        background_tasks.add_task(
+            _fetch_links_worker, pending, reset_summary=reset_summary
+        )
+    return profile
+
+
+@router.post("/links", response_model=ProfileRead)
+def add_profile_link(
+    payload: ResumeLinkAddIn,
+    background_tasks: BackgroundTasks,
+    session: Session = Depends(get_session),
+) -> UserProfile:
+    """Manually add a portfolio, Linktree, publication, or GitHub URL."""
+    norm = link_svc.normalize_url(payload.url)
+    if not norm:
+        raise HTTPException(status_code=422, detail="Enter a valid http(s) URL")
+    profile = _profile_for_write(session)
+    merged = link_svc.merge_resume_links(
+        profile.resume_links,
+        [],
+        extra_urls=[(norm, payload.label or "")],
+    )
+    target_key = link_svc._url_key(norm)
+    pending: list[str] = []
+    for item in merged:
+        if link_svc._url_key(str(item.get("url") or "")) == target_key:
+            item["source"] = "manual"
+            if payload.label and payload.label.strip():
+                item["label"] = payload.label.strip()[:80]
+            if not link_svc._is_auth_walled(norm):
+                item["status"] = "fetching"
+                item["error"] = None
+                pending.append(norm)
+            break
+    link_svc.populate_profile_urls(profile, merged)
+    profile.resume_links = merged
+    profile.updated_at = utcnow()
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    if pending:
+        background_tasks.add_task(_fetch_links_worker, pending)
+    return profile
+
+
+@router.patch("/links", response_model=ProfileRead)
+def update_profile_link(
+    payload: ResumeLinkUpdateIn,
+    session: Session = Depends(get_session),
+) -> UserProfile:
+    """Toggle whether a link feeds into matching/writing, or edit its label/summary."""
+    profile = _profile_for_write(session)
+    target_key = link_svc._url_key(link_svc.normalize_url(payload.url) or payload.url)
+    items = [dict(x) for x in (profile.resume_links or []) if isinstance(x, dict)]
+    matched = False
+    for item in items:
+        if link_svc._url_key(str(item.get("url") or "")) != target_key:
+            continue
+        matched = True
+        if payload.enabled is not None:
+            item["enabled"] = bool(payload.enabled)
+        if payload.label is not None and payload.label.strip():
+            item["label"] = payload.label.strip()[:80]
+        if payload.summary is not None:
+            item["summary"] = payload.summary.strip()[:3000]
+            item["user_edited"] = True
+            if item["summary"] and item.get("status") in ("error", "pending", "skipped"):
+                item["status"] = "done"
+                item["error"] = None
+        break
+    if not matched:
+        raise HTTPException(status_code=404, detail="link not found on profile")
+    profile.resume_links = items
+    profile.updated_at = utcnow()
+    _mark_scores_stale(session)
+    session.add(profile)
+    session.commit()
+    session.refresh(profile)
+    return profile
+
+
+@router.delete("/links", response_model=ProfileRead)
+def delete_profile_link(
+    url: str,
+    session: Session = Depends(get_session),
+) -> UserProfile:
+    """Remove a saved link from the profile."""
+    profile = _profile_for_write(session)
+    target_key = link_svc._url_key(link_svc.normalize_url(url) or url)
+    items = [
+        dict(x)
+        for x in (profile.resume_links or [])
+        if isinstance(x, dict)
+        and link_svc._url_key(str(x.get("url") or "")) != target_key
+    ]
+    profile.resume_links = items
+    profile.updated_at = utcnow()
+    _mark_scores_stale(session)
     session.add(profile)
     session.commit()
     session.refresh(profile)

@@ -10,6 +10,9 @@ Job posting:
 My resume:
 {resume_text}
 
+Verified supplementary context from links on my resume (publications, portfolio, code — truthful achievements you may propose highlighting when relevant to the posting):
+{linked_context}
+
 Match-analysis gaps (requirements my resume only partially meets or misses):
 {gaps_json}
 

@@ -245,6 +245,37 @@ export const api = {
   getProfile: () => request<UserProfile | null>('/profile'),
   saveProfile: (input: Partial<Omit<UserProfile, 'id' | 'updated_at'>>) =>
     request<UserProfile>('/profile', { method: 'PUT', body: JSON.stringify(input) }),
+  extractProfileLinks: (force = false) =>
+    request<UserProfile>(`/profile/links/extract${force ? '?force=true' : ''}`, {
+      method: 'POST',
+    }),
+  refreshProfileLinks: (url?: string, resetSummary = false) =>
+    request<UserProfile>('/profile/links/refresh', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(url ? { url } : {}),
+        reset_summary: resetSummary,
+      }),
+    }),
+  addProfileLink: (url: string, label?: string) =>
+    request<UserProfile>('/profile/links', {
+      method: 'POST',
+      body: JSON.stringify({ url, ...(label ? { label } : {}) }),
+    }),
+  updateProfileLink: (patch: {
+    url: string
+    enabled?: boolean
+    label?: string
+    summary?: string
+  }) =>
+    request<UserProfile>('/profile/links', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteProfileLink: (url: string) =>
+    request<UserProfile>(`/profile/links?url=${encodeURIComponent(url)}`, {
+      method: 'DELETE',
+    }),
   uploadResume: async (file: File): Promise<UserProfile> => {
     const form = new FormData()
     form.append('file', file)

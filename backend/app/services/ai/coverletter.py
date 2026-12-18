@@ -29,6 +29,7 @@ from app.services.ai.tailor import (
     _length_limit,
     _resume,
     format_do_not_claim,
+    format_linked_profile_context,
 )
 
 log = logging.getLogger(__name__)
@@ -236,6 +237,7 @@ def _letter_context(session: Session, listing: JobListing) -> dict[str, Any]:
         "style_rules": style_rules,
         "style_rules_text": _format_style_rules(style_rules),
         "do_not_claim_text": format_do_not_claim(profile),
+        "linked_context": format_linked_profile_context(profile),
         "match_context": match_context,
         "used_match_report": used_match_report,
         "today": today,
@@ -346,6 +348,7 @@ def _run(session: Session, listing: JobListing) -> None:
                     match_context=ctx["match_context"],
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
+                    linked_context=ctx["linked_context"],
                     style_references=ctx["style_text"]
                     or "(none yet — this is the first document)",
                     length_limit=ctx["length_limit"],
@@ -477,6 +480,7 @@ def _run_review(session: Session, listing: JobListing) -> None:
                     draft_text=draft,
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
+                    linked_context=ctx["linked_context"],
                     style_references=ctx["style_text"]
                     or "(none uploaded yet — evaluate general authenticity and directness)",
                 ),
@@ -590,6 +594,7 @@ def _run_revise(
                     draft_text=draft,
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
                     resume_text=ctx["effective_resume"][:_MAX_RESUME_CHARS],
+                    linked_context=ctx["linked_context"],
                     style_references=ctx["style_text"]
                     or "(none uploaded yet — preserve the voice of the current draft)",
                 ),

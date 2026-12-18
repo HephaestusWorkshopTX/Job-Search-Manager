@@ -259,6 +259,16 @@ def format_do_not_claim(profile: UserProfile | None) -> str:
     return "\n".join(f"- {item}" for item in items)
 
 
+def format_linked_profile_context(profile: UserProfile | None) -> str:
+    """Format enabled fetched resume-link summaries (publications, Linktree,
+    GitHub, portfolio) for tailored-resume and cover-letter prompts."""
+    if profile is None:
+        return "(none extracted yet)"
+    from app.services.resume_links import format_linked_context
+
+    return format_linked_context(profile) or "(none extracted yet)"
+
+
 def _description(session: Session, listing: JobListing) -> str | None:
     """Cleaned listing description, fetching the posting page as a fallback
     and caching the text on the row (same rule as match analysis)."""
@@ -373,6 +383,7 @@ def _run_plan(session: Session, listing: JobListing) -> None:
                     "tailored-plan",
                     job_description=description,
                     resume_text=resume_text[:_MAX_RESUME_CHARS],
+                    linked_context=format_linked_profile_context(profile),
                     gaps_json=json.dumps(gaps, indent=2),
                     do_not_claim=format_do_not_claim(profile),
                 ),
@@ -490,6 +501,7 @@ def _run_apply(
                 "content": render_prompt(
                     "tailored-resume",
                     resume_text=resume_text[:_MAX_RESUME_CHARS],
+                    linked_context=format_linked_profile_context(profile),
                     job_description=description,
                     approved_changes=json.dumps(approved, indent=2),
                     approved_structural=json.dumps(approved_structural, indent=2),

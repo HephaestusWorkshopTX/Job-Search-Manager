@@ -39,5 +39,8 @@ Job posting:
 Candidate resume:
 {resume_text}
 
+Verified linked profiles & publications (from links on resume):
+{linked_context}
+
 Style references (past cover letters written by the candidate):
 {style_references}

@@ -148,7 +148,31 @@ export interface UserProfile {
   resume_length_limit?: string | null
   cover_letter_length_limit?: string | null
   cover_letter_style_rules?: string[] | null
+  resume_links?: ResumeLink[] | null
   updated_at: string
+}
+
+export interface ResumeSublink {
+  url: string
+  label: string
+  title?: string | null
+  snippet?: string | null
+  status: 'done' | 'skipped' | 'error' | 'pending'
+}
+
+export interface ResumeLink {
+  url: string
+  label: string
+  source?: 'resume' | 'manual' | 'profile' | string
+  enabled: boolean
+  status: 'pending' | 'fetching' | 'done' | 'skipped' | 'error'
+  title?: string | null
+  summary?: string | null
+  sublinks?: ResumeSublink[] | null
+  fetched_at?: string | null
+  error?: string | null
+  note?: string | null
+  user_edited?: boolean
 }
 
 export interface ResumeInfo {

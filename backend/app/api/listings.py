@@ -301,6 +301,7 @@ def _ensure_application_listings(session: Session) -> int:
 def _score_listings(session: Session, *, force: bool) -> dict:
     profile = session.exec(select(UserProfile)).first()
     from app.services.resume import augment_resume_text, clean_resume_text
+    from app.services.resume_links import format_linked_context
 
     cleaned = clean_resume_text(profile.resume_text) if profile else ""
     resume_text = (
@@ -308,6 +309,7 @@ def _score_listings(session: Session, *, force: bool) -> dict:
             cleaned,
             profile.work_authorization if profile else None,
             profile.confirmed_skills if profile else None,
+            format_linked_context(profile) if profile else None,
         )
         or None
     )
@@ -440,6 +442,7 @@ def _enrich_worker() -> None:
         with Session(engine) as session:
             profile = session.exec(select(UserProfile)).first()
             from app.services.resume import augment_resume_text, clean_resume_text
+            from app.services.resume_links import format_linked_context
 
             _cleaned = clean_resume_text(profile.resume_text) if profile else ""
             resume_text = (
@@ -447,6 +450,7 @@ def _enrich_worker() -> None:
                     _cleaned,
                     profile.work_authorization if profile else None,
                     profile.confirmed_skills if profile else None,
+                    format_linked_context(profile) if profile else None,
                 )
                 or None
             )

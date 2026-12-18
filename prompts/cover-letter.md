@@ -23,7 +23,7 @@ Candidate's actual past cover letters (match THIS person's voice, cadence, and s
 {style_references}
 
 ## 2. Strict Truthfulness & Anti-Overstatement (HARD CONSTRAINTS)
-- **Zero invention or stretching**: Every project, tool, domain, metric, and responsibility you mention MUST be directly supported by a concrete fact in the Candidate Resume (or truthful project descriptions in the Style References).
+- **Zero invention or stretching**: Every project, tool, domain, publication, metric, and responsibility you mention MUST be directly supported by a concrete fact in the Candidate Resume, the Verified Linked Profiles & Publications below, or truthful project descriptions in the Style References.
 - **Do NOT mirror JD buzzwords onto the candidate's past work**: If the job posting asks for a domain, process, or responsibility the candidate has not done, DO NOT inflate or re-label their resume projects to claim it. Focus honestly on what they *actually* built, led, or delivered.
 - **FORBIDDEN — Things the candidate explicitly DID NOT do / DOES NOT have (NEVER claim, imply, or suggest these)**:
 {do_not_claim}
@@ -47,3 +47,6 @@ Output ONLY the cover letter text — plain paragraphs separated by blank lines,
 
 ## 6. Candidate Resume
 {resume_text}
+
+## 7. Verified Linked Profiles & Publications (from links on resume — cite naturally when relevant)
+{linked_context}

@@ -10,6 +10,9 @@ Job posting:
 My resume:
 {resume_text}
 
+Verified supplementary context from links on my resume (publications, portfolio, code — only include details that an approved change explicitly calls for):
+{linked_context}
+
 Approved gap-targeted changes — apply every one of these:
 {approved_changes}
 

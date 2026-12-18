@@ -218,16 +218,20 @@ def augment_resume_text(
     cleaned_text: str,
     work_authorization: str | None = None,
     confirmed_skills: list | None = None,
+    linked_context: str | None = None,
 ) -> str:
-    """Append held-but-not-resume-visible qualifications to the resume
-    text used for *matching*.
+    """Append held-but-not-resume-visible qualifications and verified
+    context from resume links (publications, portfolio, GitHub) to the
+    resume text used for *matching*.
 
     Things like work authorization, citizenship, or willingness to
     travel never belong on a resume but DO satisfy JD requirements —
     the scorer and match analyst should see them as evidence. Resume
-    *generation* must NOT use this: confirmed items would leak into
-    tailored resumes as fabricated content.
+    *generation* passes linked_context separately so confirmed items
+    never leak into tailored resumes as fabricated content.
     """
+    if not cleaned_text:
+        return cleaned_text
     parts: list[str] = []
     if work_authorization and work_authorization.strip():
         parts.append(f"Work authorization: {work_authorization.strip()}")
@@ -235,14 +239,21 @@ def augment_resume_text(
         phrase = " ".join(str(skill).split())
         if phrase:
             parts.append(phrase)
-    if not cleaned_text or not parts:
-        return cleaned_text
-    block = "\n".join(f"- {p}" for p in parts)
-    return (
-        f"{cleaned_text}\n\n"
-        "Confirmed qualifications (held, not necessarily shown on resume):\n"
-        f"{block}"
-    )
+    result = cleaned_text
+    if parts:
+        block = "\n".join(f"- {p}" for p in parts)
+        result = (
+            f"{result}\n\n"
+            "Confirmed qualifications (held, not necessarily shown on resume):\n"
+            f"{block}"
+        )
+    if linked_context and linked_context.strip():
+        result = (
+            f"{result}\n\n"
+            "Linked profiles & publications (extracted from links on resume):\n"
+            f"{linked_context.strip()}"
+        )
+    return result
 
 
 def _pdf_text(data: bytes) -> str:

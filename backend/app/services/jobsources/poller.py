@@ -291,6 +291,7 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
     feedback_idx = FeedbackIndex.load(session)
     profile = session.exec(select(UserProfile)).first()
     from app.services.resume import augment_resume_text, clean_resume_text
+    from app.services.resume_links import format_linked_context
 
     _cleaned = clean_resume_text(profile.resume_text) if profile else ""
     resume_text = (
@@ -298,6 +299,7 @@ def poll_org(session: Session, org: TrackedOrg, client: httpx.Client | None = No
             _cleaned,
             profile.work_authorization if profile else None,
             profile.confirmed_skills if profile else None,
+            format_linked_context(profile) if profile else None,
         )
         or None
     )

@@ -423,15 +423,17 @@ def _profile_resume(session: Session) -> tuple[str, str]:
         clean_resume_text,
         fingerprint_resume_text,
     )
+    from app.services.resume_links import format_linked_context
 
     cleaned = clean_resume_text(profile.resume_text) if profile else ""
-    # Match analyst sees held-but-not-resume-visible qualifications;
-    # the fingerprint stays on the cleaned resume only so report
-    # staleness keeps tracking resume uploads, not profile edits.
+    # Match analyst sees held-but-not-resume-visible qualifications and
+    # verified context from resume links; the fingerprint stays on the
+    # cleaned resume only so report staleness tracks resume uploads.
     matching = augment_resume_text(
         cleaned,
         profile.work_authorization if profile else None,
         profile.confirmed_skills if profile else None,
+        format_linked_context(profile) if profile else None,
     )
     return matching, fingerprint_resume_text(cleaned)
 
