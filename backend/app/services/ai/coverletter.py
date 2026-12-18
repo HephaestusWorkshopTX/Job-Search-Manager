@@ -515,23 +515,47 @@ def _run_review(session: Session, listing: JobListing) -> None:
 
 
 def _format_review_for_revision(review: dict[str, Any] | None) -> str:
+    """Format every actionable critique from the latest draft analysis into a
+    strict checklist so AI revisions actually resolve voice, length, flag, gap,
+    and paragraph-level issues instead of making cosmetic tweaks."""
     if not review or review.get("status") != "done":
         return "(none)"
     parts: list[str] = []
+    score = review.get("overall_score")
     if review.get("summary"):
-        parts.append(f"Summary: {review['summary']}")
-    if review.get("missed_priorities"):
-        parts.append("Missed priorities: " + "; ".join(review["missed_priorities"]))
-    if review.get("cliches_or_flags"):
-        parts.append("Flags/cliches to fix: " + "; ".join(review["cliches_or_flags"]))
-    sugs = review.get("suggestions") or []
+        prefix = f"Overall verdict ({score}/100): " if score is not None else "Overall verdict: "
+        parts.append(f"{prefix}{review['summary']}")
+    if review.get("voice_match"):
+        parts.append(f"Voice critique to fix: {review['voice_match']}")
+    if review.get("length_assessment"):
+        parts.append(f"Length & pacing critique to fix: {review['length_assessment']}")
+    flags = [str(f).strip() for f in (review.get("cliches_or_flags") or []) if str(f).strip()]
+    if flags:
+        parts.append(
+            "Flags, clichés, or overstatements to ELIMINATE (fix every item):\n"
+            + "\n".join(f"{i}. {item}" for i, item in enumerate(flags, 1))
+        )
+    missed = [str(m).strip() for m in (review.get("missed_priorities") or []) if str(m).strip()]
+    if missed:
+        parts.append(
+            "Missed job priorities to WEAVE IN truthfully (only using resume / linked evidence):\n"
+            + "\n".join(f"{i}. {item}" for i, item in enumerate(missed, 1))
+        )
+    sugs = [s for s in (review.get("suggestions") or []) if isinstance(s, dict)]
     if sugs:
         lines = [
-            f"- [{s.get('target', 'Draft')}] {s.get('issue', '')} -> {s.get('suggestion', '')}"
-            for s in sugs
+            f"{i}. [{s.get('target', 'Draft')}] Problem: {s.get('issue', '')} | Required change: {s.get('suggestion', '')}"
+            for i, s in enumerate(sugs, 1)
         ]
-        parts.append("Specific suggestions:\n" + "\n".join(lines))
-    return "\n".join(parts) or "(none)"
+        parts.append("Specific paragraph edits to apply (execute every item):\n" + "\n".join(lines))
+    keep = [
+        str(x).strip()
+        for x in [*(review.get("strengths") or []), *(review.get("covered_priorities") or [])]
+        if str(x).strip()
+    ]
+    if keep:
+        parts.append("Already working well (preserve while editing): " + "; ".join(keep))
+    return "\n\n".join(parts) or "(none)"
 
 
 def _run_revise(
@@ -571,11 +595,12 @@ def _run_revise(
     session.add(listing)
     session.commit()
 
+    voice_profile = str(letter.get("voice_profile") or "").strip()
     revised = chat(
         [
             {
                 "role": "system",
-                "content": "You are an expert editor polishing a candidate's cover letter while preserving their authentic voice and hand edits. Output only the revised letter.",
+                "content": "You are a sharp, decisive editor revising a candidate's cover letter so every critique item is genuinely resolved while sounding unmistakably like the candidate. Output only the revised letter.",
             },
             {
                 "role": "user",
@@ -585,11 +610,13 @@ def _run_revise(
                     company=listing.company or "your team",
                     today=ctx["today"],
                     length_limit=ctx["length_limit"],
+                    voice_profile=voice_profile
+                    or "(preserve the natural, direct cadence of the candidate's past letters and current draft)",
                     style_rules=ctx["style_rules_text"],
                     do_not_claim=ctx["do_not_claim_text"],
                     match_context=ctx["match_context"],
                     instructions=clean_notes
-                    or "Incorporate the review feedback while keeping the candidate's voice and tightening any weak phrasing.",
+                    or "Execute every item in the Draft Analysis checklist below cleanly and decisively.",
                     review_feedback=review_ctx,
                     draft_text=draft,
                     job_description=ctx["description"][:_MAX_DESC_CHARS],
@@ -600,7 +627,7 @@ def _run_revise(
                 ),
             },
         ],
-        temperature=0.35,
+        temperature=0.4,
         timeout=300.0,
     ).strip()
 

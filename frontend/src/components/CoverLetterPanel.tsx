@@ -140,6 +140,21 @@ export function CoverLetterPanel({
       coverLetter.draft_hash &&
       coverLetter.review.draft_hash !== coverLetter.draft_hash,
   )
+  const hasFreshReview = Boolean(
+    coverLetter?.review?.status === 'done' && !reviewStale,
+  )
+  // Reset useReview cleanly whenever freshness changes (default ON when a fresh
+  // analysis exists, OFF when stale so old critiques aren't silently re-applied).
+  const [prevFreshReview, setPrevFreshReview] = useState(hasFreshReview)
+  if (hasFreshReview !== prevFreshReview) {
+    setPrevFreshReview(hasFreshReview)
+    setUseReview(hasFreshReview)
+  }
+  const [prevListingId, setPrevListingId] = useState(listing.id)
+  if (listing.id !== prevListingId) {
+    setPrevListingId(listing.id)
+    setInstructions('')
+  }
   const liveWordCount = editing
     ? draft.trim().split(/\s+/).filter(Boolean).length
     : coverLetter?.word_count
@@ -151,6 +166,7 @@ export function CoverLetterPanel({
     try {
       onListingUpdated(await api.generateCoverLetter(listing.id, force))
       setEditing(false)
+      setInstructions('')
     } catch (e) {
       onError(e instanceof Error ? e.message : 'cover letter generation failed')
     } finally {
@@ -203,11 +219,15 @@ export function CoverLetterPanel({
     onError(null)
     setSaveFeedback(null)
     try {
+      const includeReview =
+        opts?.includeReview !== undefined
+          ? opts.includeReview
+          : hasFreshReview && useReview
       const updated = await api.reviseCoverLetter(
         listing.id,
         {
           instructions: opts?.customNotes ?? instructions,
-          use_review: opts?.includeReview ?? useReview,
+          use_review: includeReview,
           markdown: editing ? draft : undefined,
         },
         true,
@@ -216,6 +236,7 @@ export function CoverLetterPanel({
       setEditing(false)
       setShowRevise(false)
       setReviewOpen(false)
+      setInstructions('')
     } catch (e) {
       onError(e instanceof Error ? e.message : 'cover letter revision failed')
     } finally {
@@ -412,7 +433,11 @@ export function CoverLetterPanel({
               disabled={anyCoverBusy || localBusy !== null}
               className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500 active:bg-emerald-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-emerald-400 disabled:opacity-50"
             >
-              {revisingRunning ? 'Revising…' : 'Revise with AI'}
+              {revisingRunning
+                ? 'Revising…'
+                : hasFreshReview
+                  ? 'Revise with feedback'
+                  : 'Revise with AI'}
             </button>
             <button
               type="button"
@@ -571,7 +596,7 @@ export function CoverLetterPanel({
                 className="w-full rounded-md border border-neutral-800 bg-neutral-950 p-2.5 text-xs text-neutral-200 outline-none placeholder:text-neutral-600 focus:ring-1 focus:ring-sky-500"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                {coverLetter.review?.status === 'done' ? (
+                {hasFreshReview ? (
                   <label className="flex items-center gap-1.5 text-neutral-300">
                     <input
                       type="checkbox"
@@ -579,8 +604,12 @@ export function CoverLetterPanel({
                       onChange={(e) => setUseReview(e.target.checked)}
                       className="rounded border-neutral-700 bg-neutral-950"
                     />
-                    Include latest draft analysis feedback
+                    Apply all draft analysis feedback
                   </label>
+                ) : coverLetter.review?.status === 'done' ? (
+                  <span className="text-amber-300/90">
+                    Draft analysis is from an earlier draft — re-analyze to refresh feedback.
+                  </span>
                 ) : (
                   <span className="text-neutral-500">
                     Tip: run Analyze draft first to feed specific critique notes into revision.
@@ -609,9 +638,13 @@ export function CoverLetterPanel({
                     type="button"
                     onClick={() => void runRevise()}
                     disabled={anyCoverBusy || localBusy !== null}
-                    className="rounded bg-sky-600 px-3 py-1 font-medium text-white transition-colors hover:bg-sky-500 active:bg-sky-700 disabled:opacity-50"
+                    className="rounded bg-emerald-600 px-3 py-1 font-medium text-white transition-colors hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50"
                   >
-                    {revisingRunning ? 'Revising…' : 'Apply AI revision'}
+                    {revisingRunning
+                      ? 'Revising…'
+                      : hasFreshReview && useReview
+                        ? 'Revise with feedback'
+                        : 'Apply AI revision'}
                   </button>
                 </div>
               </div>
@@ -626,11 +659,7 @@ export function CoverLetterPanel({
               onToggleOpen={() => setReviewOpen((v) => !v)}
               elapsedSeconds={elapsed(coverLetter.review.started_at)}
               onUseSuggestion={appendRevisionNote}
-              onApplyAllWithAi={() =>
-                void runRevise({ customNotes: instructions, includeReview: true })
-              }
               onFlagDidntDo={(phrase) => openDidntDoWith(phrase)}
-              revising={revisingRunning || localBusy === 'revise'}
             />
           )}
 

@@ -755,3 +755,32 @@ class TestHistoryVoiceStyleRulesAndFingerprint:
             assert "Clinical software validation leadership" in prompt_text
             assert "Led cross-functional clinical software validation at Acme Medical Labs" in prompt_text
             assert "GMP manufacturing floor operations" in prompt_text
+
+
+def test_format_review_for_revision_includes_voice_length_flags_and_suggestions():
+    review = {
+        "status": "done",
+        "overall_score": 74,
+        "summary": "Good technical facts, but opening feels generic and runs long.",
+        "voice_match": "Stiff corporate opener; use direct contractions like past letters.",
+        "length_assessment": "At 440 words this risks spilling past 1 page — cut ~80 words.",
+        "strengths": ["Concrete QA automation metrics"],
+        "covered_priorities": ["Python validation pipelines"],
+        "missed_priorities": ["Cross-functional milestone tracking"],
+        "cliches_or_flags": ["Overstatement: 'aligns closely with' corporate filler"],
+        "suggestions": [
+            {
+                "target": "Opening",
+                "issue": "Generic corporate phrasing",
+                "suggestion": "Lead with your 6-to-18 engineer validation project.",
+            }
+        ],
+    }
+    formatted = cover_mod._format_review_for_revision(review)
+    assert "74/100" in formatted
+    assert "Stiff corporate opener" in formatted
+    assert "cut ~80 words" in formatted
+    assert "aligns closely with" in formatted
+    assert "Cross-functional milestone tracking" in formatted
+    assert "[Opening]" in formatted
+    assert "Concrete QA automation metrics" in formatted

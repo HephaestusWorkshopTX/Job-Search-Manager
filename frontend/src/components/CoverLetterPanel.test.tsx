@@ -366,4 +366,82 @@ describe('CoverLetterPanel', () => {
       'true',
     )
   })
+
+  it('unifies feedback into the Revise button and clears manual revision text after submitting', async () => {
+    const reviseSpy = vi.spyOn(api, 'reviseCoverLetter').mockResolvedValue({
+      ...BASE_LISTING,
+      cover_letter: {
+        ...BASE_LISTING.cover_letter!,
+        markdown: 'Dear Sample Health Hiring Team,\n\nUpdated draft.\n\nSincerely,\nAlex Rivera',
+        draft_hash: 'bbb222',
+        revised_at: '2026-12-18T15:30:00Z',
+      },
+    })
+
+    const { rerender } = render(
+      <CoverLetterPanel
+        listing={BASE_LISTING}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    // With fresh analysis, main button changes title and no duplicate card button exists
+    const topRevise = screen.getByRole('button', { name: 'Revise with feedback' })
+    fireEvent.click(screen.getByRole('button', { name: /Draft analysis/i }))
+    expect(
+      screen.queryByRole('button', { name: 'Revise using this feedback' }),
+    ).not.toBeInTheDocument()
+
+    // Open revise box, type instructions, submit → instructions should clear cleanly
+    fireEvent.click(topRevise)
+    const box = screen.getByLabelText('Revision instructions (optional)') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'Tighten the opening sentence' } })
+    const submitButtons = screen.getAllByRole('button', { name: 'Revise with feedback' })
+    fireEvent.click(submitButtons[submitButtons.length - 1])
+
+    await waitFor(() => {
+      expect(reviseSpy).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({
+          instructions: 'Tighten the opening sentence',
+          use_review: true,
+        }),
+        true,
+      )
+    })
+
+    // Re-open revise box after stale draft arrives → button says "Revise with AI" and textarea is empty
+    const staleListing: JobListing = {
+      ...BASE_LISTING,
+      cover_letter: {
+        ...BASE_LISTING.cover_letter!,
+        draft_hash: 'bbb222',
+        revised_at: '2026-12-18T15:30:00Z',
+      },
+    }
+    rerender(
+      <CoverLetterPanel
+        listing={staleListing}
+        docxAvailable
+        coverStale={false}
+        busy={false}
+        elapsed={() => null}
+        renderMarkdown={(t) => <p>{t}</p>}
+        onListingUpdated={vi.fn()}
+        onError={vi.fn()}
+      />,
+    )
+
+    const aiReviseBtn = screen.getByRole('button', { name: 'Revise with AI' })
+    fireEvent.click(aiReviseBtn)
+    expect(
+      (screen.getByLabelText('Revision instructions (optional)') as HTMLTextAreaElement).value,
+    ).toBe('')
+  })
 })

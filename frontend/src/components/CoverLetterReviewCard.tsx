@@ -7,9 +7,7 @@ interface CoverLetterReviewCardProps {
   onToggleOpen: () => void
   elapsedSeconds: number | null
   onUseSuggestion: (note: string) => void
-  onApplyAllWithAi: () => void
   onFlagDidntDo?: (phrase: string) => void
-  revising: boolean
 }
 
 function scoreStyle(score: number): string {
@@ -25,9 +23,7 @@ export function CoverLetterReviewCard({
   onToggleOpen,
   elapsedSeconds,
   onUseSuggestion,
-  onApplyAllWithAi,
   onFlagDidntDo,
-  revising,
 }: CoverLetterReviewCardProps) {
   if (review.status === 'running') {
     return (
@@ -107,16 +103,6 @@ export function CoverLetterReviewCard({
         </button>
 
         <div className="flex shrink-0 items-center gap-2">
-          {open && suggestions.length > 0 && (
-            <button
-              type="button"
-              onClick={onApplyAllWithAi}
-              disabled={revising}
-              className="rounded-md bg-sky-700 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-sky-600 active:bg-sky-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sky-400 disabled:opacity-50"
-            >
-              {revising ? 'Revising…' : 'Revise using this feedback'}
-            </button>
-          )}
           <button
             type="button"
             onClick={onToggleOpen}
