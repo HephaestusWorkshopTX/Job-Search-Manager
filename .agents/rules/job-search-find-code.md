@@ -1,7 +1,6 @@
 ---
-description: Navigate Job Search Manager via CODE-MAP
-globs:
-  - "Apps/JobSearchManager/**"
+description: "Navigate Job Search Manager via CODE-MAP"
+globs: 'Apps/JobSearchManager/**'
 alwaysApply: false
 trigger: glob
 ---

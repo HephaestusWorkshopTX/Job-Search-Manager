@@ -1,8 +1,6 @@
 ---
-description: Property-based regression workflow with Hypothesis for filters, parsers, and linking
-globs:
-  - "backend/app/services/**"
-  - "backend/tests/**"
+description: "Property-based regression workflow with Hypothesis for filters, parsers, and linking"
+globs: 'backend/app/services/**,backend/tests/**'
 alwaysApply: false
 trigger: glob
 ---
