@@ -169,9 +169,7 @@ probe_health() {
 
 health_check() {
   local mode="$1"
-  local port
-  port="$(read_env_var JOBSEARCH_PORT)"
-  port="${port:-3020}"
+  local port="${JOBSEARCH_PORT:-3020}"
   local url="http://127.0.0.1:${port}/api/health"
   echo ""
   if [[ "$mode" == "EXTERNAL" ]]; then
@@ -255,28 +253,37 @@ if $SETUP_ONLY; then
   exit 0
 fi
 
-read_env_var() {
-  local key="$1"
-  if [[ -n "${!key:-}" ]]; then
-    printf '%s' "${!key}"
-    return
-  fi
-  if [[ -f "$SCRIPT_DIR/.env" ]]; then
-    (
-      set +u
-      # shellcheck disable=SC1091
-      source "$SCRIPT_DIR/.env" >/dev/null 2>&1
-      printf '%s' "${!key:-}"
-    )
-  fi
+load_env_preserving_caller() {
+  local env_file="$1"
+  [[ -f "$env_file" ]] || return 0
+  local _saved_keys=()
+  local _saved_vals=()
+  local _k _i
+  while IFS= read -r _k; do
+    [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    case "$_k" in
+      BASH_*|EUID|UID|PPID|SHLVL|PWD|OLDPWD|_) continue ;;
+    esac
+    _saved_keys+=("$_k")
+    _saved_vals+=("${!_k}")
+  done < <(compgen -e)
+
+  set -a
+  # shellcheck disable=SC1090
+  source "$env_file"
+  set +a
+
+  for _i in "${!_saved_keys[@]}"; do
+    export "${_saved_keys[$_i]}=${_saved_vals[$_i]}"
+  done
 }
 
 bootstrap_files
+load_env_preserving_caller "$SCRIPT_DIR/.env"
 
 check_docker
 
-raw_style="$(read_env_var CADDY_STYLE)"
-style="$(printf '%s' "${raw_style:-STANDALONE}" | tr '[:lower:]' '[:upper:]')"
+style="$(printf '%s' "${CADDY_STYLE:-STANDALONE}" | tr '[:lower:]' '[:upper:]')"
 case "$style" in
   EXTERNAL)
     compose_args=(-f docker-compose.yml)
@@ -327,16 +334,14 @@ docker compose "${compose_args[@]}" ps
 
 health_check "$style"
 
-port="$(read_env_var JOBSEARCH_PORT)"
-port="${port:-3020}"
-public_url="$(read_env_var PUBLIC_URL)"
+port="${JOBSEARCH_PORT:-3020}"
 echo ""
 echo "========================================"
 echo "Deployment complete"
 echo "========================================"
 echo "Local:  http://localhost:${port}"
-if [[ -n "$public_url" ]]; then
-  echo "Public: ${public_url}"
+if [[ -n "${PUBLIC_URL:-}" ]]; then
+  echo "Public: ${PUBLIC_URL}"
 fi
 echo "Logs:   ./deploy.sh logs -f"
 echo "Stop:   ./deploy.sh down"
