@@ -104,7 +104,16 @@ run_tests() {
   echo "Running PII & security check..."
   python3 "$SCRIPT_DIR/.githooks/test_repo_security.py" --scan-all
   echo "Running backend pytest..."
-  (cd "$SCRIPT_DIR/backend" && env -u GMAIL_TOKEN_FILE -u DATABASE_URL -u DATA_DIR .venv/bin/python -m pytest tests/ -q)
+  local tmp_data
+  tmp_data="$(mktemp -d)"
+  (
+    trap 'rm -rf "$tmp_data"' EXIT
+    cd "$SCRIPT_DIR/backend"
+    DATA_DIR="$tmp_data" \
+      DATABASE_URL="sqlite:///$tmp_data/test.db" \
+      GMAIL_TOKEN_FILE="" \
+      .venv/bin/python -m pytest tests/ -q
+  )
   echo "Running frontend test, lint, and build..."
   (cd "$SCRIPT_DIR/frontend" && npm test && npm run lint && npm run build)
   ok "All tests, lint, and build checks passed."
