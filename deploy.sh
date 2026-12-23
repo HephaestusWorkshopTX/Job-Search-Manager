@@ -155,7 +155,9 @@ remove_orphaned_container_conflicts() {
 
 health_check() {
   local mode="$1"
-  local port="${JOBSEARCH_PORT:-3020}"
+  local port
+  port="$(read_env_var JOBSEARCH_PORT)"
+  port="${port:-3020}"
   local url="http://127.0.0.1:${port}/api/health"
   echo ""
   if [[ "$mode" == "EXTERNAL" ]]; then
@@ -244,28 +246,28 @@ if $SETUP_ONLY; then
   exit 0
 fi
 
-_caller_caddy_style="${CADDY_STYLE:-}"
-_caller_jobsearch_port="${JOBSEARCH_PORT:-}"
+read_env_var() {
+  local key="$1"
+  if [[ -n "${!key:-}" ]]; then
+    printf '%s' "${!key}"
+    return
+  fi
+  if [[ -f "$SCRIPT_DIR/.env" ]]; then
+    (
+      set +u
+      # shellcheck disable=SC1091
+      source "$SCRIPT_DIR/.env" >/dev/null 2>&1
+      printf '%s' "${!key:-}"
+    )
+  fi
+}
 
 bootstrap_files
 
-if [[ -f "$SCRIPT_DIR/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$SCRIPT_DIR/.env"
-  set +a
-fi
-
-if [[ -n "$_caller_caddy_style" ]]; then
-  export CADDY_STYLE="$_caller_caddy_style"
-fi
-if [[ -n "$_caller_jobsearch_port" ]]; then
-  export JOBSEARCH_PORT="$_caller_jobsearch_port"
-fi
-
 check_docker
 
-style="$(printf '%s' "${CADDY_STYLE:-STANDALONE}" | tr '[:lower:]' '[:upper:]')"
+raw_style="$(read_env_var CADDY_STYLE)"
+style="$(printf '%s' "${raw_style:-STANDALONE}" | tr '[:lower:]' '[:upper:]')"
 case "$style" in
   EXTERNAL)
     compose_args=(-f docker-compose.yml)
@@ -316,14 +318,16 @@ docker compose "${compose_args[@]}" ps
 
 health_check "$style"
 
-port="${JOBSEARCH_PORT:-3020}"
+port="$(read_env_var JOBSEARCH_PORT)"
+port="${port:-3020}"
+public_url="$(read_env_var PUBLIC_URL)"
 echo ""
 echo "========================================"
 echo "Deployment complete"
 echo "========================================"
 echo "Local:  http://localhost:${port}"
-if [[ -n "${PUBLIC_URL:-}" ]]; then
-  echo "Public: ${PUBLIC_URL}"
+if [[ -n "$public_url" ]]; then
+  echo "Public: ${public_url}"
 fi
 echo "Logs:   ./deploy.sh logs -f"
 echo "Stop:   ./deploy.sh down"
