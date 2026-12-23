@@ -16,9 +16,11 @@ See [PLAN.md](PLAN.md) for architecture and roadmap.
   - [Unified Gmail Inbox and Auto-Linking](#unified-gmail-inbox-and-auto-linking)
   - [Profile, Master Resume, and Materials](#profile-master-resume-and-materials)
 - [Stack](#stack)
+- [Prerequisites](#prerequisites)
 - [Quickstart (Local Dev)](#quickstart-local-dev)
 - [Docker Deploy](#docker-deploy)
 - [Configuration (UI or `.env`)](#configuration-ui-or-env)
+- [Google Cloud OAuth Setup (Gmail)](#google-cloud-oauth-setup-gmail)
 - [Tests and Lint](#tests-and-lint)
 - [Layout](#layout)
 
@@ -148,21 +150,36 @@ Manage your search foundation from **Profile** and **Materials**:
 - **Deploy** — single container behind Caddy; `CADDY_STYLE=STANDALONE`
   (bundled Caddy) or `EXTERNAL` (shared reverse proxy on `media-network`)
 
+## Prerequisites
+
+You only need the host runtimes for the mode you choose — all Python and
+JavaScript packages install from `backend/requirements.txt` and
+`frontend/package.json` (or inside the Docker build):
+
+- **Docker deploy** (recommended for self-hosting): Docker Engine with
+  [Docker Compose v2](https://docs.docker.com/compose/) (`docker compose`),
+  plus Git.
+- **Local development**: Python 3.12+ (with `venv`), Node.js 22+ (with `npm`),
+  and Git.
+- **Optional external accounts** (configured in the **Settings** UI after
+  startup):
+  - A Google Cloud project with the Gmail API enabled (only needed for Gmail
+    inbox sync — profile, resume, discovery, and pipeline work without it).
+  - An OpenAI-compatible LLM API endpoint/key (e.g. OpenAI, Gemini, Ollama,
+    OpenRouter) for semantic scoring, match reports, tailored resumes, and
+    cover letters.
+
 ## Quickstart (Local Dev)
 
 ```bash
-# Optional — Gmail & LLM providers can also be configured in Settings
-cp .env.example .env
+# Bootstrap .env & data/, install backend/.venv + frontend/node_modules, and enable git hooks
+./deploy.sh --setup
 
 # Backend — http://localhost:8000 (API only until frontend is built)
-cd backend
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app.main:app --reload
+cd backend && .venv/bin/uvicorn app.main:app --reload
 
 # Frontend — http://localhost:5173 (proxies /api → :8000)
-cd frontend
-npm install
-npm run dev
+cd frontend && npm run dev
 ```
 
 Or build the SPA and let FastAPI serve everything from `:8000`:
@@ -180,9 +197,11 @@ Gmail.
 ## Docker Deploy
 
 ```bash
-cp .env.example .env   # set CADDY_STYLE, JOBSEARCH_PORT, etc.
-./deploy.sh            # build + up (STANDALONE by default)
-./deploy.sh ps         # any docker compose args pass through
+./deploy.sh            # auto-creates .env & data/, builds + starts, checks /api/health
+./deploy.sh --test     # sync local deps + run full test/lint/build gate before deploy
+./deploy.sh --pull     # pull base images before building
+./deploy.sh --down     # stop existing containers before up
+./deploy.sh ps         # any docker compose args pass through (ps, logs -f, down, ...)
 ```
 
 - **STANDALONE**: bundled Caddy publishes `JOBSEARCH_PORT` (default 3020).
@@ -207,6 +226,29 @@ without editing code or restarting the server:
   rotate API keys, and reorder the failover chain in **Settings → LLM
   providers** (or seed defaults via `LLM_BASE_URL` / `LLM_API_KEY` /
   `LLM_MODEL` / `LLM_EMBED_MODEL` in `.env`).
+
+## Google Cloud OAuth Setup (Gmail)
+
+Gmail sync is optional. To connect your inbox:
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create or
+   select a project.
+2. Go to **APIs & Services → Library**, search for **Gmail API**, and click
+   **Enable**.
+3. Go to **APIs & Services → OAuth consent screen** (or **Google Auth
+   Platform → Audience**), choose **External**, fill in the required app name
+   and support email, and add your Gmail address under **Test users** (no app
+   verification is needed while in Testing mode).
+4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client
+   ID**, select **Web application**, and add the authorized redirect URI for
+   how you access the app:
+   - Local dev: `http://localhost:8000/api/gmail/callback`
+   - Docker (`STANDALONE`): `http://localhost:3020/api/gmail/callback`
+   - Reverse proxy (`EXTERNAL` / HTTPS):
+     `https://<your-domain>/api/gmail/callback` (also set
+     `PUBLIC_URL=https://<your-domain>` in `.env`)
+5. Copy the **Client ID** and **Client Secret** into **Settings → Gmail** in
+   the UI (or `.env`) and click **Connect Gmail**.
 
 ## Tests and Lint
 
