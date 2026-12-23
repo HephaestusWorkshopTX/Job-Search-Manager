@@ -153,6 +153,20 @@ remove_orphaned_container_conflicts() {
       done
 }
 
+probe_health() {
+  local mode="$1"
+  local url="$2"
+  if [[ "$mode" == "EXTERNAL" ]]; then
+    docker exec jobsearch-manager python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3020/api/health', timeout=5)" >/dev/null 2>&1
+  elif command -v curl >/dev/null 2>&1; then
+    curl -sf --max-time 5 "$url" >/dev/null 2>&1
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=5)" "$url" >/dev/null 2>&1
+  else
+    docker exec jobsearch-manager python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3020/api/health', timeout=5)" >/dev/null 2>&1
+  fi
+}
+
 health_check() {
   local mode="$1"
   local port
@@ -172,12 +186,7 @@ health_check() {
   restarts_prev="$restarts_before"
 
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if [[ "$mode" == "EXTERNAL" ]]; then
-      if docker exec jobsearch-manager python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3020/api/health', timeout=5)" >/dev/null 2>&1; then
-        ready=true
-        break
-      fi
-    elif curl -sf --max-time 5 "$url" >/dev/null 2>&1; then
+    if probe_health "$mode" "$url"; then
       ready=true
       break
     fi
