@@ -48,7 +48,7 @@
 | Caddy route | `caddy/Caddyfile` — `:3020 → jobsearch-manager:3020` |
 | Deploy dispatch | `deploy.sh` — `CADDY_STYLE` is `STANDALONE` or `EXTERNAL` |
 | Env template | `.env.example` |
-| PII/secrets guards | `.githooks/pre-commit`, `.githooks/check-pii.py`, `.github/workflows/pii-check.yml`, `.agents/rules/no-personal-info.md` |
+| PII/secrets & audit guards | `.githooks/pre-commit`, `.githooks/test_repo_security.py`, `.github/workflows/security-check.yml`, `.github/workflows/ci.yml`, `.agents/rules/no-personal-info.md`, `.agents/rules/pre-commit-audit.md` |
 | LLM prompt library | `prompts/*.md` |
 
 ## Data flow

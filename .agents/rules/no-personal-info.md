@@ -39,7 +39,7 @@ or commit messages.
 Before every `git commit`, run:
 
 ```bash
-python3 .githooks/check-pii.py --staged
+python3 .githooks/test_repo_security.py --staged
 ```
 
 If any match is reported, replace it with a synthetic fixture before committing.

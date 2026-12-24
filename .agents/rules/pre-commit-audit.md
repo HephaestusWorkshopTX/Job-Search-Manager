@@ -11,7 +11,7 @@ automatically without waiting to be asked.
 
 ## 1. Automated checks (must pass with zero failures/warnings)
 
-- **PII & secrets**: `python3 .githooks/check-pii.py --staged`
+- **PII & secrets**: `python3 .githooks/test_repo_security.py --staged`
 - **Backend tests** (when `backend/` changes):
   `cd backend && .venv/bin/python -m pytest tests/ -q`
 - **Frontend tests, lint & build** (when `frontend/` changes):
@@ -27,6 +27,13 @@ Do not weaken tests or silence lint warnings to make checks pass.
   auto-create its parent directory (`mkdir(parents=True, exist_ok=True)`), and
   work on a fresh checkout with no pre-existing DB or Gmail connection.
 - Keep `.env` loading before any module-level `os.environ` reads.
+- Scripts invoking `pytest` must pass a temp `DATA_DIR`/`DATABASE_URL` and
+  `GMAIL_TOKEN_FILE=""` (not merely unset them), since `backend/app/main.py`
+  runs `load_dotenv()` with `override=False` and would otherwise reload live
+  `.env` paths.
+- Shell scripts loading `.env` must preserve caller-exported environment
+  variables so `.env.example` blanks/defaults never overwrite exported
+  credentials, ports, or proxy modes.
 
 ## 3. UI-only control after setup
 
