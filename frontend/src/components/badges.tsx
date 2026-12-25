@@ -1,4 +1,4 @@
-import type { ApplicationStage, MailSource } from '../types'
+import type { ApplicationStage, AttentionLevel, AttentionReason, MailSource } from '../types'
 import { STAGE_LABELS } from './badge-constants'
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -30,6 +30,53 @@ export function SourceBadge({ source, subtle = false }: { source: string; subtle
       }
     >
       {SOURCE_LABELS[source] ?? source}
+    </span>
+  )
+}
+
+function attentionTitle(reasons: AttentionReason[] | null): string {
+  if (!reasons?.length) return 'High-priority recruiter outreach'
+  return reasons.map((reason) => reason.replaceAll('_', ' ')).join(', ')
+}
+
+function starState(gmailStarredAt: string | null, gmailCanStar: boolean) {
+  if (gmailStarredAt) {
+    return { label: 'Starred in Gmail', className: 'bg-yellow-950 text-yellow-300' }
+  }
+  if (gmailCanStar) {
+    return { label: 'Gmail star pending', className: 'bg-neutral-800 text-neutral-400' }
+  }
+  return { label: 'Gmail star unavailable', className: 'bg-red-950 text-red-300' }
+}
+
+export function AttentionBadges({
+  attentionLevel,
+  attentionReasons,
+  gmailStarredAt,
+  gmailCanStar = true,
+  showStarState = false,
+}: {
+  attentionLevel: AttentionLevel
+  attentionReasons: AttentionReason[] | null
+  gmailStarredAt: string | null
+  gmailCanStar?: boolean
+  showStarState?: boolean
+}) {
+  if (attentionLevel !== 'high') return null
+  const star = starState(gmailStarredAt, gmailCanStar)
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <span
+        title={attentionTitle(attentionReasons)}
+        className="rounded-full bg-amber-950 px-2 py-0.5 text-xs font-medium text-amber-300"
+      >
+        High priority
+      </span>
+      {(gmailStarredAt || showStarState) && (
+        <span className={`rounded-full px-2 py-0.5 text-xs ${star.className}`}>
+          {star.label}
+        </span>
+      )}
     </span>
   )
 }

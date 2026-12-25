@@ -20,7 +20,7 @@
 | Career-platform adapters | `services/jobsources/` | `registry.detect_adapter`, adapters: `workday`, `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `adp`, `rippling`, `clinchtalent`; `poller.py`, `scoring.py`, `location.py`, `role.py`, `salary.py`, `seniority.py`, `requirements.py`, `discover.py` |
 | Resume & material tools | `services/` | `resume.py`, `resume_links.py`, `recovery.py`, `resume_docx.py`, `resume_format.py`, `resume_style.py`, `resume_pdf.py`, `resume_integrity.py`, `cover_letter_docx.py`, `material_refs.py`, `text.py` |
 | Scheduler | `scheduler.py` | `start_scheduler`, `stop_scheduler`, `reschedule`, `get/save_scheduler_settings` (live Gmail sync + career-site polling) |
-| Gmail services | `services/gmail/` | `tokens.py` (OAuth tokens + UI credentials + disconnect), `client.py`, `rules.py`, `linking.py`, `sync.py` |
+| Gmail services | `services/gmail/` | `tokens.py` (OAuth tokens/scopes + UI credentials + disconnect), `client.py` (`star_message`), `rules.py` (`assess_outreach_attention`), `linking.py`, `sync.py` (`recompute_stored_attention`, star sync) |
 | Tests | `tests/` | `conftest.py` (fresh SQLite per test), `test_properties.py` (Hypothesis), `test_applications.py`, `test_gmail_*.py`, `test_listing_actions.py`, `test_settings.py`, `test_resume*.py`, `test_tailor.py`, `test_materials.py`, etc. |
 
 ## Frontend (`frontend/src/`)
@@ -28,9 +28,9 @@
 | Concern | Path | Symbols |
 | --- | --- | --- |
 | API client | `api.ts` | `api.*` (applications, threads, gmail, credentials, scheduler, trackedOrgs, listings, materials, profile, resume, llm, blockedSenders) |
-| Shared types | `types.ts` | `Application`, `JobListing`, `Thread`, `Message`, `TrackedOrg`, `UserProfile`, `ApplicationMaterial`, `LLMSettings`, `GmailCredentialsSummary`, `SchedulerSettings`, etc. |
+| Shared types | `types.ts` | `Application`, `JobListing`, `Thread`, `Message`, `GmailStatus`, `TrackedOrg`, `UserProfile`, `ApplicationMaterial`, `LLMSettings`, `GmailCredentialsSummary`, `SchedulerSettings`, etc. |
 | Data hooks | `hooks/` | `useApplications.ts`, `useResumeFingerprint.ts` |
-| Badges & card helpers | `components/` | `badges.tsx`, `badge-constants.ts`, `jobcard.tsx`, `jobcard-utils.ts`, `Logo.tsx` |
+| Badges & card helpers | `components/` | `badges.tsx` (`AttentionBadges`, source/stage badges), `badge-constants.ts`, `jobcard.tsx`, `jobcard-utils.ts`, `Logo.tsx` |
 | Gmail & Settings UI | `components/` | `GmailBar.tsx`, `GmailSettingsCard.tsx`, `SchedulerSettings.tsx`, `LlmProviders.tsx`, `BlockedSenders.tsx` |
 | Profile & Resume UI | `components/` | `ProfileCard.tsx`, `profile-fields.tsx`, `location-targets.tsx`, `location-targets-model.ts`, `TrackedOrgs.tsx`, `ResumeCard.tsx`, `ResumeLinksCard.tsx`, `ResumeDocxPanel.tsx`, `ResumeFormatPanel.tsx` |
 | Listing detail & match | `components/` | `ListingDetail.tsx`, `JobOverviewPanel.tsx`, `MatchReport.tsx`, `ResumeDiff.tsx`, `resume-diff.ts`, `CoverLetterPanel.tsx`, `CoverLetterReviewCard.tsx`, `CoverLetterHistoryBar.tsx`, `CoverLetterStyleRules.tsx`, `CoverLetterDisclaimers.tsx` |

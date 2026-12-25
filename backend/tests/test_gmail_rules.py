@@ -1,6 +1,7 @@
 from app.models import MailSource
 from app.services.gmail.rules import (
     JOB_SCORE_THRESHOLD,
+    assess_outreach_attention,
     classify_mail_kind,
     classify_sender,
     is_job_related,
@@ -453,6 +454,122 @@ class TestMailKind:
             _kind("jobalerts-noreply@linkedin.com", "5 jobs in Dallas")
             == "update"
         )
+
+
+class TestOutreachAttention:
+    def test_actionable_recruiter_outreach_is_high_priority(self) -> None:
+        body = (
+            "I'm a recruiter with Acme Staffing. Your background is a strong "
+            "match for a contract opening with a client.\n"
+            "Job description:\n"
+            "Platform Engineer\n"
+            "Location: Remote\n"
+            "Duration: 6 month contract\n"
+            "If interested, please reply ASAP."
+        )
+
+        level, reasons = assess_outreach_attention(
+            "Alex Rivera <alex@staffing.example>",
+            "Contract position opportunity",
+            body,
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "high"
+        assert {
+            "recruiter_identity",
+            "personalized_outreach",
+            "concrete_role_details",
+            "response_requested",
+        }.issubset(reasons)
+
+    def test_resume_request_alone_is_not_personalization(self) -> None:
+        """A bare attachment/request instruction is logistics, not evidence
+        that the sender noticed this specific recipient."""
+        level, reasons = assess_outreach_attention(
+            "Alex <alex@example.net>",
+            "Contract position opening",
+            "We have an opening for a contract position. Location: Remote. "
+            "Duration: 6 month contract. Please send your resume ASAP.",
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "normal"
+        assert reasons == []
+
+    def test_opportunity_digest_is_not_high_priority(self) -> None:
+        level, reasons = assess_outreach_attention(
+            "Careers <jobs@staffing.example>",
+            "New job opportunities matching your criteria",
+            "We found open opportunities that match your job search criteria. "
+            "Apply now to see these roles.",
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "normal"
+        assert reasons == []
+
+    def test_non_outreach_lane_is_never_high_priority(self) -> None:
+        level, reasons = assess_outreach_attention(
+            "Alex Rivera <alex@staffing.example>",
+            "Application update",
+            "I'm a recruiter with a contract position. Location: Remote. "
+            "Duration: 6 month contract. Please call me ASAP.",
+            MailSource.OTHER,
+            "update",
+        )
+
+        assert level == "normal"
+        assert reasons == []
+
+    def test_personal_note_without_actionable_details_is_not_high_priority(self) -> None:
+        level, _ = assess_outreach_attention(
+            "Jane <jane@staffing.example>",
+            "Following up",
+            "I saw your profile and would love to chat sometime.",
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "normal"
+
+    def test_remote_keyword_alone_is_not_concrete_role_detail(self) -> None:
+        level, _ = assess_outreach_attention(
+            "Alex Rivera <alex@staffing.example>",
+            "Remote opportunity",
+            "I'm a recruiter and I saw your profile. Are you interested in "
+            "a remote role?",
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "normal"
+
+    def test_long_outreach_keeps_closing_response_request_visible(self) -> None:
+        """Recruiters often put the call-to-action and signature after a long
+        role description; a head-only scan must not discard those signals."""
+        filler = "The team collaborates across several technical systems.\n" * 260
+        body = (
+            "Your background is a strong match for this opening.\n"
+            "Job description: Platform Engineer. Location: Remote. "
+            "Duration: 6 month contract.\n"
+            + filler
+            + "\nI am a recruiter with Acme Staffing. If interested, please reply ASAP."
+        )
+
+        level, reasons = assess_outreach_attention(
+            "Alex Rivera <alex@staffing.example>",
+            "Contract position opportunity",
+            body,
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "high"
+        assert "response_requested" in reasons
 
 
 class TestRiskFlags:

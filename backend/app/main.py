@@ -1,3 +1,4 @@
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -6,6 +7,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlmodel import Session
 from starlette.datastructures import MutableHeaders
 
 # Load repo-root .env before importing app modules so DATABASE_URL, DATA_DIR,
@@ -17,16 +19,22 @@ for _env_candidate in (Path.cwd() / ".env", Path(__file__).resolve().parents[2] 
         break
 
 from app.api import applications, blocked, gmail, listings, materials, profile, settings, threads, tracked_orgs  # noqa: E402
-from app.db import init_db  # noqa: E402
+from app.db import engine, init_db  # noqa: E402
 from app.scheduler import start_scheduler, stop_scheduler  # noqa: E402
+from app.services.gmail.sync import recompute_stored_attention  # noqa: E402
 from app.services.recovery import recover_interrupted_jobs  # noqa: E402
 
 WEB_DIR = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"))
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    with Session(engine) as session:
+        attention_updates = recompute_stored_attention(session)
+    if attention_updates:
+        log.info("backfilled priority attention on %s email threads", attention_updates)
     recover_interrupted_jobs()
     start_scheduler()
     yield

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Application, JobListing, Thread } from '../types'
+import { AttentionBadges } from '../components/badges'
 
 interface DashboardViewProps {
   applications: Application[]
@@ -69,6 +70,9 @@ export function DashboardView({ applications, threads, loading, error }: Dashboa
   const staffingActive = applications.filter(
     (a) => a.kind === 'staffing' && a.stage === 'active',
   ).length
+  const priorityThreads = threads
+    .filter((t) => t.mail_kind === 'outreach' && t.attention_level === 'high')
+    .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
   const recentThreads = [...threads]
     .sort((a, b) => b.last_message_at.localeCompare(a.last_message_at))
     .slice(0, 6)
@@ -82,7 +86,7 @@ export function DashboardView({ applications, threads, loading, error }: Dashboa
     <div className="flex flex-col gap-6 p-6">
       <h2 className="text-lg font-semibold">Dashboard</h2>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <StatCard
           href="#inbox"
           value={needsReview}
@@ -92,7 +96,46 @@ export function DashboardView({ applications, threads, loading, error }: Dashboa
         <StatCard href="#jobs" value={newListings} label="new listings this week" />
         <StatCard href="#pipeline" value={inPlay} label="applications in play" />
         <StatCard href="#staffing" value={staffingActive} label="staffing agencies active" />
+        <StatCard
+          href="#inbox"
+          value={priorityThreads.length}
+          label="priority recruiter emails"
+          highlight={priorityThreads.length > 0}
+        />
       </div>
+
+      {priorityThreads.length > 0 && (
+        <div>
+          <h3 className="mb-2 text-sm font-semibold text-neutral-300">
+            Priority recruiter outreach
+          </h3>
+          <ul className="flex flex-col divide-y divide-amber-900/60 rounded-xl border border-amber-800 bg-amber-950/20">
+            {priorityThreads.slice(0, 4).map((t) => (
+              <li key={t.id}>
+                <a
+                  href="#inbox"
+                  className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-amber-950/30 focus-visible:outline focus-visible:outline-1 focus-visible:outline-amber-400 active:bg-amber-950/50"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm">{t.subject}</p>
+                    <p className="truncate text-xs text-neutral-400">
+                      {t.counterpart ?? 'unknown sender'}
+                    </p>
+                  </div>
+                  <AttentionBadges
+                    attentionLevel={t.attention_level}
+                    attentionReasons={t.attention_reasons}
+                    gmailStarredAt={t.gmail_starred_at}
+                  />
+                  <span className="shrink-0 text-xs text-neutral-500">
+                    {timeAgo(t.last_message_at)}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div>
         <h3 className="mb-2 text-sm font-semibold text-neutral-300">Job pipeline</h3>

@@ -26,6 +26,7 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 const REVIEW_POLL_MS = 60_000
+const DASHBOARD_THREADS_POLL_MS = 60_000
 
 const TAB_IDS = new Set<string>(TABS.map((t) => t.id))
 
@@ -55,14 +56,32 @@ export default function App() {
   const [reviewSignal, setReviewSignal] = useState(0)
   const pipeline = useApplications()
 
+  // Dashboard thread data is only needed while that view is visible. Refresh
+  // it when returning from Email so a manual sync there cannot leave stale
+  // priority counts, then poll while visible for scheduled sync results.
   useEffect(() => {
-    api
-      .listThreads()
-      .then(setThreads)
-      .catch((err: unknown) =>
-        setThreadsError(err instanceof Error ? err.message : 'Failed to load threads'),
-      )
-  }, [])
+    if (tab !== 'dashboard') return
+
+    let active = true
+    const loadThreads = async () => {
+      try {
+        const loadedThreads = await api.listThreads()
+        if (!active) return
+        setThreads(loadedThreads)
+        setThreadsError(null)
+      } catch (err: unknown) {
+        if (!active) return
+        setThreadsError(err instanceof Error ? err.message : 'Failed to load threads')
+      }
+    }
+
+    void loadThreads()
+    const id = setInterval(() => void loadThreads(), DASHBOARD_THREADS_POLL_MS)
+    return () => {
+      active = false
+      clearInterval(id)
+    }
+  }, [tab])
 
   // Keep the active tab in the URL hash so refresh/back-forward restore it.
   useEffect(() => {
@@ -190,6 +209,7 @@ export default function App() {
       </main>
       {detailRef && (
         <DetailHost
+          key={`${detailRef.kind}/${detailRef.id}`}
           detail={detailRef}
           onClose={closeDetail}
           onChanged={onDetailChanged}

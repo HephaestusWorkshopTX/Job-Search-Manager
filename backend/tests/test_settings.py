@@ -73,6 +73,46 @@ class TestGmailControls:
         assert tokens.is_connected() is False
         assert not tokens.token_path().exists()
 
+    def test_gmail_status_reports_star_write_capability(
+        self, client: TestClient, monkeypatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        tokens.save_token({
+            "refresh_token": "tok",
+            "email": "alex@example.com",
+            "scope": "https://www.googleapis.com/auth/gmail.readonly",
+        })
+
+        readonly = client.get("/api/gmail/status")
+        assert readonly.status_code == 200
+        assert readonly.json()["can_star"] is False
+
+        token = tokens.load_token()
+        token["scope"] = (
+            "https://www.googleapis.com/auth/gmail.readonly "
+            "https://www.googleapis.com/auth/gmail.modify"
+        )
+        tokens.save_token(token)
+
+        writable = client.get("/api/gmail/status")
+        assert writable.status_code == 200
+        assert writable.json()["can_star"] is True
+
+        token["scope"] = "https://www.googleapis.com/auth/gmail.messages.modify"
+        tokens.save_token(token)
+
+        granular_only = client.get("/api/gmail/status")
+        assert granular_only.status_code == 200
+        assert granular_only.json()["can_star"] is False
+
+        token["scope"] = "https://www.googleapis.com/auth/gmail.modify.restricted"
+        tokens.save_token(token)
+
+        restricted_only = client.get("/api/gmail/status")
+        assert restricted_only.status_code == 200
+        assert restricted_only.json()["can_star"] is False
+
+
 
 class TestSchedulerSettingsApi:
     def test_get_put_and_reset_scheduler_settings(

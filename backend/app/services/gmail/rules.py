@@ -317,6 +317,18 @@ def _domain_matches(domain: str, watched: Container[str]) -> bool:
     return any(domain == w or domain.endswith(f".{w}") for w in watched)
 
 
+def _sender_is_watched(
+    from_header: str,
+    watched_domains: Container[str],
+    watched_org_names: Container[str],
+) -> bool:
+    domain = _sender_domain(from_header)
+    return (bool(domain) and _domain_matches(domain, watched_domains)) or (
+        bool(watched_org_names)
+        and _sender_org_name_match(from_header, watched_org_names)
+    )
+
+
 # Explicit application-confirmation subjects — never penalize these for
 # bulk headers or benign words like "receipt" ("Application Receipt").
 _CONFIRMATION_SUBJECT_RE = re.compile(
@@ -332,6 +344,36 @@ def _is_negative_subject(subject: str) -> bool:
     if _CONFIRMATION_SUBJECT_RE.search(subject):
         return False
     return bool(_NEGATIVE_SUBJECT_RE.search(subject))
+
+
+def job_mail_hard_filtered(
+    from_header: str,
+    subject: str,
+    watched_domains: Container[str] = (),
+    blocked_domains: Container[str] = (),
+    blocked_emails: Container[str] = (),
+    watched_org_names: Container[str] = (),
+) -> bool:
+    """Identity/subject filters that body evidence must never override.
+
+    High-attention body evidence may compensate for a missing job keyword,
+    but it must not readmit user-blocked senders, known consumer-noise
+    domains, or lifecycle/marketing subjects. Explicit watches retain their
+    normal priority over sender blocks; negative lifecycle subjects remain
+    hard-filtered even for watched senders.
+    """
+    if _is_negative_subject(subject):
+        return True
+    if _sender_is_watched(from_header, watched_domains, watched_org_names):
+        return False
+    domain = _sender_domain(from_header)
+    if domain and (
+        _domain_matches(domain, _NON_JOB_SENDER_DOMAINS)
+        or _domain_matches(domain, blocked_domains)
+    ):
+        return True
+    address = extract_email_address(from_header).lower()
+    return bool(address and address in blocked_emails)
 
 
 def job_score(
@@ -354,9 +396,8 @@ def job_score(
     watch intent overrides a block).
     """
     domain = _sender_domain(from_header)
-    watched = (bool(domain) and _domain_matches(domain, watched_domains)) or (
-        bool(watched_org_names)
-        and _sender_org_name_match(from_header, watched_org_names)
+    watched = _sender_is_watched(
+        from_header, watched_domains, watched_org_names
     )
     if watched:
         # Watched orgs get a passing score — except lifecycle/marketing
@@ -493,10 +534,9 @@ def classify_mail_kind(
         return "research"
     if _OUTREACH_SUBJECT_RE.search(subject or ""):
         return "outreach"
-    local = _sender_local_part(from_header).lower()
-    local_tokens = [t for t in re.split(r"[^a-z0-9]+", local) if t]
-    automated_sender = any(t in _AUTOMATED_LOCAL_TOKENS for t in local_tokens)
-    if source in (MailSource.ATS, MailSource.INDEED_ALERT) or automated_sender:
+    if source in (MailSource.ATS, MailSource.INDEED_ALERT) or _automated_sender(
+        from_header
+    ):
         return "update"
     # Confirmation phrasing often lives in the snippet when the subject is
     # just the job title ("Research Scientist, Levi Lab-968579").
@@ -553,6 +593,138 @@ def risk_flags(from_header: str, subject: str, snippet: str) -> list[str]:
     if _sender_domain(from_header) in _FREE_EMAIL_DOMAINS:
         flags.append("free_email_sender")
     return flags
+
+
+# ---------------------------------------------------------------------------
+# Actionable outreach attention
+# ---------------------------------------------------------------------------
+
+# Positive attention is deliberately separate from scam risk: a time-sensitive
+# legitimate contract lead and a scam can both deserve fast human scrutiny.
+# The difference is that risk chips warn *how carefully* to read it, while
+# attention says *how quickly* it should surface.
+_RECRUITER_IDENTITY_RE = re.compile(
+    r"\b(?:recruiter|talent acquisition|sourcer|hiring manager|staffing)\b",
+    re.IGNORECASE,
+)
+_PERSONALIZED_OUTREACH_RE = re.compile(
+    r"\bi (?:came across|found|saw|noticed) your\b|"
+    r"\byour (?:profile|background|experience|resume)\s+"
+    r"(?:caught|impressed|intrigued|stood out|aligns|matches|"
+    r"is a (?:strong )?match)\b|"
+    r"\bmay be a fit for you\b|\ba fit for you\b|"
+    r"\bthought of you\b|\breaching out to you\b",
+    re.IGNORECASE,
+)
+_CONCRETE_OPPORTUNITY_RE = re.compile(
+    r"\b(?:job description|position description|opening for|"
+    r"open (?:contract )?(?:role|position)|"
+    r"contract (?:role|position|opportunity)|position with|role with|"
+    r"client (?:is|seeks|looking)|qualifications?|responsibilities)(?=\W|$)",
+    re.IGNORECASE,
+)
+# Logistics are weak individually ("remote role" is everywhere) but strong in
+# combination: location + duration/rate/employment type is the shape of a real
+# req rather than a splashy lead-gen subject.
+_ROLE_LOGISTICS_RES = (
+    re.compile(r"\blocation\s*:|\b(?:remote|hybrid|onsite)\b", re.IGNORECASE),
+    re.compile(
+        r"\bduration\s*:|\b\d+\s*(?:month|week|year)[- ]contract\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\brate\s*:|\$\s*\d+[\d,.]*\s*(?:/|per)\s*(?:hr|hour)\b", re.IGNORECASE),
+    re.compile(r"\b(?:full[- ]time|part[- ]time)\b", re.IGNORECASE),
+)
+
+
+def _has_concrete_role_details(text: str) -> bool:
+    if _CONCRETE_OPPORTUNITY_RE.search(text):
+        return True
+    logistics_hits = sum(bool(rx.search(text)) for rx in _ROLE_LOGISTICS_RES)
+    return logistics_hits >= 2
+
+
+_RESPONSE_REQUESTED_RE = re.compile(
+    r"\b(?:call me|please call|respond(?:ing)? (?:asap|soon)|"
+    r"reply (?:asap|soon)|please (?:respond|reply)|"
+    r"send (?:me |over )?(?:your )?(?:updated )?resume|"
+    r"include[^.]{0,80}resume|"
+    r"if you(?:'re| are) (?:qualified and )?interested|"
+    r"would you be open|are you interested|asap|time is of the essence)(?=\W|$)",
+    re.IGNORECASE,
+)
+_ATTENTION_TEXT_LIMIT = 12_000
+_IDENTITY_TEXT_LIMIT = 1_500
+
+
+def _head_tail_window(text: str, limit: int) -> str:
+    """Bound regex scan cost without losing closing calls-to-action.
+
+    Outreach commonly opens with personalization and role logistics but puts
+    the response request and recruiter signature after a long job description.
+    A head-only cap systematically misses exactly those decisive signals.
+    """
+    if len(text) <= limit:
+        return text
+    head_limit = (limit * 2) // 3
+    tail_limit = limit - head_limit
+    return f"{text[:head_limit]}\n{text[-tail_limit:]}"
+
+
+def _automated_sender(from_header: str) -> bool:
+    local = _sender_local_part(from_header).lower()
+    local_tokens = [t for t in re.split(r"[^a-z0-9]+", local) if t]
+    return any(t in _AUTOMATED_LOCAL_TOKENS for t in local_tokens)
+
+
+def assess_outreach_attention(
+    from_header: str,
+    subject: str,
+    text: str,
+    source: MailSource,
+    mail_kind: str,
+    is_bulk: bool = False,
+) -> tuple[str, list[str]]:
+    """Rate whether outreach needs fast human attention.
+
+    High-priority outreach requires independent evidence of an actionable
+    opportunity: concrete role/logistics details plus an explicit request to
+    respond, supported by recruiter identity or personalization. Direct
+    human-looking transport needs three signal classes; automated or bulk
+    transport requires all four so template digests do not pin themselves
+    merely by mentioning jobs.
+    """
+    if mail_kind != "outreach":
+        return "normal", []
+
+    combined = _head_tail_window(
+        f"{subject or ''}\n{text or ''}", _ATTENTION_TEXT_LIMIT
+    )
+    identity_text = f"{from_header or ''}\n" + _head_tail_window(
+        combined, _IDENTITY_TEXT_LIMIT
+    )
+    reasons: list[str] = []
+    if _RECRUITER_IDENTITY_RE.search(identity_text):
+        reasons.append("recruiter_identity")
+    if _PERSONALIZED_OUTREACH_RE.search(combined):
+        reasons.append("personalized_outreach")
+    if _has_concrete_role_details(combined):
+        reasons.append("concrete_role_details")
+    if _RESPONSE_REQUESTED_RE.search(combined):
+        reasons.append("response_requested")
+
+    if "concrete_role_details" not in reasons or "response_requested" not in reasons:
+        return "normal", []
+
+    direct_transport = (
+        not is_bulk
+        and not _automated_sender(from_header)
+        and source not in (MailSource.ATS, MailSource.INDEED_ALERT)
+    )
+    required_signal_count = 3 if direct_transport else 4
+    if len(reasons) >= required_signal_count:
+        return "high", reasons
+    return "normal", []
 
 
 _DOMAIN_JUNK = re.compile(r"[^a-z0-9.-]+")

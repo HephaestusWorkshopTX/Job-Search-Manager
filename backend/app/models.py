@@ -178,6 +178,16 @@ class Thread(SQLModel, table=True):
     risk_flags: Optional[list[str]] = Field(
         default=None, sa_column=Column(JSON)
     )
+    # Actionable-outreach attention computed at ingest/backfill. "high" means
+    # the message has independent concrete-opportunity and response-request
+    # signals; reasons make the heuristic inspectable in the UI/API.
+    attention_level: str = Field(default="normal", index=True)
+    attention_reasons: Optional[list[str]] = Field(
+        default=None, sa_column=Column(JSON)
+    )
+    # Set when the latest inbound message was successfully mirrored to Gmail's
+    # STARRED label. Null also means "not yet attempted/eligible", not failure.
+    gmail_starred_at: Optional[datetime] = None
 
     application: Optional[Application] = Relationship(back_populates="threads")
     messages: list["Message"] = Relationship(back_populates="thread")
@@ -189,6 +199,9 @@ class Message(SQLModel, table=True):
     external_id: Optional[str] = Field(default=None, unique=True, index=True)
     direction: MessageDirection
     sender: str
+    # Transport context retained so attention backfill applies the same
+    # bulk/direct precision rules as ingest; raw headers are not stored.
+    is_bulk: bool = Field(default=False)
     body_text: Optional[str] = None
     sent_at: datetime = Field(default_factory=utcnow)
 
@@ -348,6 +361,9 @@ class ThreadRead(SQLModel):
     review_verdict: Optional[str] = None
     mail_kind: str = "update"
     risk_flags: Optional[list[str]] = None
+    attention_level: str = "normal"
+    attention_reasons: Optional[list[str]] = None
+    gmail_starred_at: Optional[datetime] = None
     # Every application this thread is linked to (primary first). Populated
     # by the threads endpoints from ThreadApplication; defaults empty for
     # ORM-validated responses that don't set it.

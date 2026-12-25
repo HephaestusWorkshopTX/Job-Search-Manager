@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { SourceBadge, StageBadge } from './badges'
+import { AttentionBadges, SourceBadge, StageBadge } from './badges'
 
 describe('StageBadge', () => {
   it('renders the human-readable label for a stage', () => {
@@ -28,5 +28,43 @@ describe('SourceBadge', () => {
   it('applies subtle styling when requested', () => {
     render(<SourceBadge source="ats" subtle />)
     expect(screen.getByText('ATS').className).toContain('text-neutral-500')
+  })
+})
+
+
+describe('AttentionBadges', () => {
+  const baseProps = {
+    attentionLevel: 'high' as const,
+    attentionReasons: ['concrete_role_details' as const],
+    gmailStarredAt: null,
+  }
+
+  it('renders nothing for normal-priority threads', () => {
+    const { container } = render(
+      <AttentionBadges {...baseProps} attentionLevel="normal" />,
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it('shows pending and unavailable star states when star state is requested', () => {
+    const { rerender } = render(
+      <AttentionBadges {...baseProps} gmailCanStar showStarState />,
+    )
+    expect(screen.getByText('Gmail star pending')).toBeInTheDocument()
+
+    rerender(<AttentionBadges {...baseProps} gmailCanStar={false} showStarState />)
+    expect(screen.getByText('Gmail star unavailable')).toBeInTheDocument()
+  })
+
+  it('hides pending star state outside the inbox but always shows a completed star', () => {
+    const { rerender } = render(<AttentionBadges {...baseProps} />)
+    expect(screen.getByText('High priority')).toBeInTheDocument()
+    expect(screen.queryByText('Gmail star pending')).not.toBeInTheDocument()
+
+    rerender(
+      <AttentionBadges {...baseProps} gmailStarredAt="2026-12-01T00:00:00Z" />,
+    )
+    expect(screen.getByText('Starred in Gmail')).toBeInTheDocument()
   })
 })

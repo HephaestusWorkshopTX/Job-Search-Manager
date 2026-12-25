@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import type { GmailCredentialsSummary } from '../types'
-import type { GmailStatus } from './GmailBar'
+import type { GmailCredentialsSummary, GmailStatus } from '../types'
 
 function timeAgo(iso: string): string {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -181,6 +180,24 @@ export function GmailSettingsCard() {
           </button>
         ) : null}
       </div>
+
+      {gmail?.connected && !gmail.can_star && (
+        <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/30 p-3">
+          <p className="text-xs text-amber-200">
+            The current Gmail grant cannot update messages. After confirming
+            gmail.modify is on the Google Cloud consent screen, reconnect Gmail
+            to enable starring high-priority recruiter outreach.
+          </p>
+          <button
+            type="button"
+            onClick={() => void connect()}
+            disabled={pending}
+            className="mt-2 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-black transition-colors hover:bg-amber-500 active:bg-amber-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-amber-300 disabled:opacity-50"
+          >
+            {pending ? 'Redirecting…' : 'Reconnect Gmail to enable starring'}
+          </button>
+        </div>
+      )}
 
       {showCreds && (
         <div className="mt-3 flex flex-col gap-2 rounded-lg border border-neutral-800 bg-neutral-950 p-3">

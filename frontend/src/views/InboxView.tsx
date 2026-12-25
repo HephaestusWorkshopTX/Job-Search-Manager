@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { Application, JunkReason, MailKind, Message, RiskFlag, Thread } from '../types'
-import { SourceBadge, ExternalLinkIcon, TrashIcon } from '../components/badges'
-import { GmailBar, type GmailStatus } from '../components/GmailBar'
+import type { Application, GmailStatus, JunkReason, MailKind, Message, RiskFlag, Thread } from '../types'
+import { AttentionBadges, SourceBadge, ExternalLinkIcon, TrashIcon } from '../components/badges'
+import { GmailBar } from '../components/GmailBar'
 
 function timeAgo(iso: string): string {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -10,6 +10,13 @@ function timeAgo(iso: string): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`
   return `${Math.floor(seconds / 86400)}d ago`
+}
+
+function sortByAttention(list: Thread[]): Thread[] {
+  return [...list].sort((a, b) => {
+    const priorityDelta = Number(b.attention_level === 'high') - Number(a.attention_level === 'high')
+    return priorityDelta || b.last_message_at.localeCompare(a.last_message_at)
+  })
 }
 
 export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
@@ -25,6 +32,7 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
   const [reviewOnly, setReviewOnly] = useState(reviewSignal > 0)
   const [prevReviewSignal, setPrevReviewSignal] = useState(reviewSignal)
   const [activeKind, setActiveKind] = useState<MailKind>('update')
+  const [laneChosen, setLaneChosen] = useState(false)
 
   // Header "Review (N)" button bumps reviewSignal — jump straight into
   // the pending-review queue without an extra effect cycle.
@@ -153,11 +161,12 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
         ]
         const renderRows = (list: Thread[]) => (
           <ul className="flex flex-col gap-2">
-            {list.map((thread) => (
+            {sortByAttention(list).map((thread) => (
               <ThreadRow
                 key={thread.id}
                 thread={thread}
                 applications={applications}
+                gmailCanStar={gmail?.can_star === true}
                 onLink={(appId) => void linkThread(thread.id, appId)}
                 onReview={(verdict, reason, blockDomain) =>
                   reviewThread(thread.id, verdict, reason, blockDomain)
@@ -172,8 +181,17 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
         const counts = new Map(
           kinds.map((k) => [k.kind, threads.filter((t) => t.mail_kind === k.kind).length])
         )
+        // High-value outreach should be visible without a tab click. Until
+        // the user explicitly chooses a lane, prefer outreach whenever a
+        // high-priority thread is present; otherwise keep updates as the
+        // low-noise default.
+        const preferredKind =
+          !laneChosen &&
+          threads.some((t) => t.mail_kind === 'outreach' && t.attention_level === 'high')
+            ? 'outreach'
+            : activeKind
         const active =
-          kinds.find((k) => k.kind === activeKind && (counts.get(k.kind) ?? 0) > 0) ??
+          kinds.find((k) => k.kind === preferredKind && (counts.get(k.kind) ?? 0) > 0) ??
           kinds.find((k) => (counts.get(k.kind) ?? 0) > 0)
         if (!active) return null
         return (
@@ -185,7 +203,10 @@ export function InboxView({ reviewSignal = 0 }: { reviewSignal?: number }) {
                 return (
                   <button
                     key={k.kind}
-                    onClick={() => setActiveKind(k.kind)}
+                    onClick={() => {
+                      setActiveKind(k.kind)
+                      setLaneChosen(true)
+                    }}
                     className={`flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-sm transition-colors ${
                       isActive
                         ? 'bg-neutral-800/60 text-neutral-100'
@@ -311,11 +332,13 @@ function senderDomain(counterpart: string | null): string | null {
 function ThreadRow({
   thread,
   applications,
+  gmailCanStar,
   onLink,
   onReview,
 }: {
   thread: Thread
   applications: Application[]
+  gmailCanStar: boolean
   onLink: (applicationId: number | null) => void
   onReview: (verdict: 'relevant' | 'junk', reason?: JunkReason, blockDomain?: string | null) => Promise<void>
 }) {
@@ -363,11 +386,25 @@ function ThreadRow({
     thread.application_id == null
       ? null
       : applications.find((a) => a.id === thread.application_id)
+  const highPriority = thread.attention_level === 'high'
 
   return (
-    <li className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
-      <div className="flex items-center gap-2">
+    <li
+      className={`rounded-xl border p-4 ${
+        highPriority
+          ? 'border-amber-700 bg-amber-950/10'
+          : 'border-neutral-800 bg-neutral-900/50'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
         <SourceBadge source={thread.source} />
+        <AttentionBadges
+          attentionLevel={thread.attention_level}
+          attentionReasons={thread.attention_reasons}
+          gmailStarredAt={thread.gmail_starred_at}
+          gmailCanStar={gmailCanStar}
+          showStarState
+        />
         {thread.application_id == null ? (
           <select
             value=""

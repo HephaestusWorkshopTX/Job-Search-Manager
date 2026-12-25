@@ -29,7 +29,8 @@ See [PLAN.md](PLAN.md) for architecture and roadmap.
 ### Dashboard and Tracked Pipeline
 
 Start from a single **Dashboard** showing active pipeline counts, upcoming
-interviews, recent inbound job emails, and one-click links into every stage.
+interviews, priority recruiter outreach, recent inbound job emails, and
+one-click links into every stage.
 
 ![Dashboard view](docs/screenshots/01-dashboard.png)
 
@@ -118,6 +119,10 @@ Connect Gmail to keep application correspondence synchronized with your board:
 - **Automated classification**: categorizes incoming messages into `outreach`,
   `update`, `research`, and review queues, with scam-risk scoring for
   suspicious recruiter outreach.
+- **Priority recruiter outreach**: concrete, response-requested opportunities
+  are pinned at the top of the recruiter lane, highlighted on the Dashboard,
+  and mirrored to Gmail's `STARRED` label when the Gmail grant permits message
+  updates.
 - **Smart thread linking & status progression**: matches threads to tracked
   applications by employer domain and role title (disambiguating multiple
   applications at the same organization), and automatically advances or marks
@@ -218,8 +223,13 @@ without editing code or restarting the server:
   `.env`), then click **Connect Gmail**. Add
   `http://localhost:8000/api/gmail/callback` (local dev) or
   `https://<your-host>/api/gmail/callback` (Docker) as an authorized redirect
-  URI in Google Cloud Console. Use **Disconnect** in Settings to revoke local
-  tokens.
+  URI in Google Cloud Console, and include the restricted
+  `https://www.googleapis.com/auth/gmail.modify` scope on the OAuth consent
+  screen. Gmail's REST API has no narrower user scope that can star messages;
+  the app itself only reads mail and adds the `STARRED` label to priority
+  outreach. Connections created under the former read-only scope will show a
+  reconnect prompt until consent is renewed. Use **Disconnect** in Settings to
+  revoke local tokens.
 - **Background sync schedule**: enable/disable Gmail sync and career-site
   polling and adjust their intervals live in **Settings → Background sync**.
 - **LLM providers**: configure OpenAI-compatible chat/embedding providers,

@@ -48,8 +48,6 @@ export function DetailHost({
 
   useEffect(() => {
     let cancelled = false
-    setListing(null)
-    setError(null)
     const request =
       detail.kind === 'listing'
         ? api.getListing(detail.id)

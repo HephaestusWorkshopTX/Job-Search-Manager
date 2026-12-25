@@ -75,6 +75,14 @@ export type RiskFlag =
   | 'urgency_pressure'
   | 'free_email_sender'
 
+export type AttentionLevel = 'normal' | 'high'
+
+export type AttentionReason =
+  | 'recruiter_identity'
+  | 'personalized_outreach'
+  | 'concrete_role_details'
+  | 'response_requested'
+
 export interface Thread {
   id: number
   source: MailSource
@@ -88,9 +96,21 @@ export interface Thread {
   last_message_at: string
   match_score: number
   needs_review: boolean
+  attention_level: AttentionLevel
+  attention_reasons: AttentionReason[] | null
+  gmail_starred_at: string | null
   review_verdict: 'relevant' | 'junk' | null
   junk_reason: JunkReason | null
   provider_thread_id: string | null
+}
+
+export interface GmailStatus {
+  configured: boolean
+  connected: boolean
+  email: string | null
+  last_sync_at: string | null
+  /** Whether the stored OAuth grant can add Gmail stars/labels. */
+  can_star: boolean
 }
 
 export interface BlockedSender {

@@ -1,11 +1,5 @@
 import { api } from '../api'
-
-export interface GmailStatus {
-  configured: boolean
-  connected: boolean
-  email: string | null
-  last_sync_at: string | null
-}
+import type { GmailStatus } from '../types'
 
 interface GmailBarProps {
   gmail: GmailStatus | null
@@ -49,6 +43,10 @@ export function GmailBar({
       onNotice(
         `Synced: ${stats.threads_new} new, ${stats.threads_updated} updated, ` +
           `${stats.messages_new} messages, ${stats.linked} linked` +
+          (stats.gmail_starred ? `, ${stats.gmail_starred} starred in Gmail` : '') +
+          (stats.gmail_star_deferred
+            ? `, ${stats.gmail_star_deferred} star${stats.gmail_star_deferred === 1 ? '' : 's'} deferred — reconnect Gmail`
+            : '') +
           (stats.errors.length ? ` (${stats.errors.length} errors)` : ''),
       )
       await onSynced()
@@ -79,6 +77,16 @@ export function GmailBar({
       <span className="rounded-full bg-emerald-950 px-2 py-0.5 text-xs text-emerald-300">
         {gmail.email ?? 'Gmail connected'}
       </span>
+      {!gmail.can_star && (
+        <button
+          onClick={() => void connect()}
+          disabled={connecting}
+          title="The current Gmail grant cannot update messages; reconnecting requests access to star priority outreach after gmail.modify is enabled in Google Cloud"
+          className="rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-black transition-colors hover:bg-amber-500 active:bg-amber-700 focus-visible:outline focus-visible:outline-1 focus-visible:outline-amber-300 disabled:opacity-50"
+        >
+          {connecting ? 'Redirecting…' : 'Reconnect Gmail to enable starring'}
+        </button>
+      )}
       <button
         onClick={() => void syncNow()}
         disabled={syncing}

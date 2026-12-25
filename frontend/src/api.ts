@@ -7,6 +7,7 @@ import type {
   ApplicationStage,
   FormatFinding,
   GmailCredentialsSummary,
+  GmailStatus,
   JobListing,
   JunkReason,
   LLMSettings,
@@ -97,10 +98,7 @@ export const api = {
   deleteBlockedSender: (id: number) =>
     request<void>(`/blocked-senders/${id}`, { method: 'DELETE' }),
 
-  gmailStatus: () =>
-    request<{ configured: boolean; connected: boolean; email: string | null; last_sync_at: string | null }>(
-      '/gmail/status',
-    ),
+  gmailStatus: () => request<GmailStatus>('/gmail/status'),
   gmailAuthUrl: () => request<{ url: string }>('/gmail/auth-url'),
   gmailDisconnect: () => request<{ connected: boolean }>('/gmail/disconnect', { method: 'POST' }),
   getGmailCredentials: () => request<GmailCredentialsSummary>('/gmail/credentials'),
@@ -116,6 +114,8 @@ export const api = {
       messages_new: number
       skipped_unrelated: number
       linked: number
+      gmail_starred: number
+      gmail_star_deferred: number
       errors: string[]
     }>('/gmail/sync', { method: 'POST' }),
 

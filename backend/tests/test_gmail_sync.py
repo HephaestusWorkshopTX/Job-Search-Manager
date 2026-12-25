@@ -9,6 +9,7 @@ from app.models import (
     Application,
     ApplicationKind,
     ApplicationStage,
+    BlockedSender,
     JobSource,
     MailSource,
     Message,
@@ -18,7 +19,8 @@ from app.models import (
     ThreadApplication,
     TrackedOrg,
 )
-from app.services.gmail.sync import run_sync
+from app.services.gmail.client import GmailAPIError
+from app.services.gmail.sync import recompute_stored_attention, run_sync
 
 
 def _b64(text: str) -> str:
@@ -62,6 +64,7 @@ class FakeGmailClient:
         self._threads = threads
         self._query_thread_ids = query_thread_ids
         self.closed = False
+        self.starred_messages: list[str] = []
 
     def list_thread_ids(self, query: str, max_results: int = 100) -> list[str]:
         if self._query_thread_ids is not None:
@@ -83,6 +86,9 @@ class FakeGmailClient:
 
     def get_profile(self) -> dict:
         return {"historyId": "999", "emailAddress": "me@example.com"}
+
+    def star_message(self, message_id: str) -> None:
+        self.starred_messages.append(message_id)
 
     def close(self) -> None:
         self.closed = True
@@ -316,6 +322,457 @@ def test_sync_routes_paid_research_to_own_lane(session: Session) -> None:
     assert by_pid["tr"].mail_kind == "research"
     assert by_pid["tr"].needs_review is False
     assert by_pid["to"].mail_kind == "outreach"
+
+
+def test_sync_marks_actionable_outreach_as_priority(session: Session) -> None:
+    """Concrete direct recruiter outreach is high attention; opportunity
+    digests remain ordinary outreach even when both land in the same lane."""
+    strong_body = (
+        "I'm a recruiter with Acme Staffing. Your background is a strong "
+        "match for a contract opening with a client.\n"
+        "Job description: Platform Engineer\n"
+        "Location: Remote\n"
+        "Duration: 6 month contract\n"
+        "If interested, please reply ASAP."
+    )
+    strong = _thread(
+        "tp",
+        _gmail_message(
+            "mp", "tp", "Alex Rivera <alex@staffing.example>",
+            "Contract position opportunity", strong_body,
+        ),
+    )
+    digest = _thread(
+        "tdigest",
+        _gmail_message(
+            "md", "tdigest", "Careers <jobs@staffing.example>",
+            "New job opportunities matching your criteria",
+            "We found open opportunities that match your job search criteria.",
+        ),
+    )
+    client = FakeGmailClient([], {"tp": strong, "tdigest": digest})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 2
+    by_pid = {t.provider_thread_id: t for t in session.exec(select(Thread)).all()}
+    assert by_pid["tp"].attention_level == "high"
+    assert "concrete_role_details" in (by_pid["tp"].attention_reasons or [])
+    assert "response_requested" in (by_pid["tp"].attention_reasons or [])
+    assert by_pid["tdigest"].attention_level == "normal"
+
+
+def test_sync_stars_recent_priority_outreach_when_scope_available(
+    session: Session, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "app.services.gmail.tokens.has_star_write_scope", lambda: True
+    )
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    thread = _priority_thread("tstar", "mstar", now_ms)
+    client = FakeGmailClient([], {"tstar": thread})
+
+    stats = run_sync(session, client=client)
+
+    assert client.starred_messages == ["mstar"]
+    assert stats.gmail_starred == 1
+    stored = session.exec(select(Thread)).one()
+    assert stored.gmail_starred_at is not None
+
+
+class FailingStarClient(FakeGmailClient):
+    def star_message(self, message_id: str) -> None:
+        raise GmailAPIError(403, "insufficient permissions")
+
+
+def _priority_thread(tid: str, mid: str, internal_date_ms: int) -> dict:
+    return _thread(
+        tid,
+        _gmail_message(
+            mid, tid, "Alex Rivera <alex@staffing.example>",
+            "Contract position opportunity",
+            "I'm a recruiter with Acme Staffing. Your background is a strong "
+            "match for a contract opening. Location: Remote. Duration: 6 "
+            "month contract. If interested, please reply ASAP.",
+            internal_date_ms=internal_date_ms,
+        ),
+    )
+
+
+def test_sync_does_not_star_stale_priority_outreach(
+    session: Session, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "app.services.gmail.tokens.has_star_write_scope", lambda: True
+    )
+    stale = _priority_thread("tstale", "mstale", 1730000000000)
+    client = FakeGmailClient([], {"tstale": stale})
+
+    stats = run_sync(session, client=client)
+
+    assert client.starred_messages == []
+    assert stats.gmail_starred == 0
+    assert stats.gmail_star_deferred == 0
+    stored = session.exec(select(Thread)).one()
+    assert stored.attention_level == "high"
+    assert stored.gmail_starred_at is None
+
+
+def test_star_failure_is_reported_without_failing_sync(
+    session: Session, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "app.services.gmail.tokens.has_star_write_scope", lambda: True
+    )
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    thread = _priority_thread("tstarerr", "mstarerr", now_ms)
+    client = FailingStarClient([], {"tstarerr": thread})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 1
+    assert stats.gmail_starred == 0
+    assert any("star thread" in error for error in stats.errors)
+    stored = session.exec(select(Thread)).one()
+    assert stored.gmail_starred_at is None
+
+
+def test_actionable_outreach_with_role_title_subject_is_ingested(
+    session: Session,
+) -> None:
+    """Detailed recruiter outreach often has only the role title in the
+    subject; strong full-body evidence must not strand it in review."""
+    raw = _gmail_message(
+        "mtitle", "ttitle", "Alex Rivera <alex@example.net>", "Platform Engineer",
+        "I'm a recruiter with Acme Staffing. Your background is a strong "
+        "match for a contract opening with a client. Job description: "
+        "Platform Engineer. Location: Remote. Duration: 6 month contract. "
+        "If interested, please reply ASAP.",
+    )
+    raw["snippet"] = "I'm a recruiter contacting you about a contract opening..."
+    thread_data = _thread("ttitle", raw)
+    client = FakeGmailClient([], {"ttitle": thread_data})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 1
+    stored = session.exec(select(Thread)).one()
+    assert stored.attention_level == "high"
+    assert stored.needs_review is False
+
+
+def test_actionable_outreach_needs_no_subject_or_snippet_keyword(
+    session: Session,
+) -> None:
+    raw = _gmail_message(
+        "mfullbody", "tfullbody", "Alex Rivera <alex@example.net>",
+        "Platform Engineer",
+        "I'm a recruiter with Acme Staffing. Your background is a strong "
+        "match for a contract opening with a client. Job description: "
+        "Platform Engineer. Location: Remote. Duration: 6 month contract. "
+        "If interested, please reply ASAP.",
+    )
+    thread_data = _thread("tfullbody", raw)
+    client = FakeGmailClient([], {"tfullbody": thread_data})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 1
+    stored = session.exec(select(Thread)).one()
+    assert stored.attention_level == "high"
+    assert stored.needs_review is False
+
+
+def _detailed_role_title_thread(
+    thread_id: str, sender: str, subject: str = "Platform Engineer"
+) -> dict:
+    raw = _gmail_message(
+        f"m-{thread_id}", thread_id, sender, subject,
+        "I'm a recruiter with Acme Staffing. Your background is a strong "
+        "match for a contract opening. Job description: Platform Engineer. "
+        "Location: Remote. Duration: 6 month contract. If interested, "
+        "please reply ASAP.",
+    )
+    return _thread(thread_id, raw)
+
+
+def test_bootstrap_fetches_recruiter_body_candidates(session: Session) -> None:
+    """First-run/cursor-expiry discovery must include direct recruiter mail
+    whose subject is only a role title, not just subject-keyword matches."""
+    thread_data = _detailed_role_title_thread(
+        "tbodyquery", "Alex Rivera <alex@example.net>"
+    )
+
+    class RecruiterQueryClient(FakeGmailClient):
+        def list_thread_ids(self, query: str, max_results: int = 100) -> list[str]:
+            return ["tbodyquery"] if "recruiter" in query else []
+
+    client = RecruiterQueryClient([], {"tbodyquery": thread_data})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 1
+    stored = session.exec(select(Thread)).one()
+    assert stored.attention_level == "high"
+
+
+def test_priority_override_never_readmits_user_blocked_sender(
+    session: Session,
+) -> None:
+    session.add(BlockedSender(pattern="spammy.example", kind="domain"))
+    session.commit()
+    thread_data = _detailed_role_title_thread(
+        "tblocked", "Alex Rivera <alex@spammy.example>"
+    )
+    client = FakeGmailClient([], {"tblocked": thread_data})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 0
+    assert session.exec(select(Thread)).all() == []
+
+
+def test_priority_override_never_readmits_non_job_consumer_sender(
+    session: Session,
+) -> None:
+    thread_data = _detailed_role_title_thread(
+        "tconsumer", "Alex Rivera <alex@netflix.com>"
+    )
+    client = FakeGmailClient([], {"tconsumer": thread_data})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 0
+    assert session.exec(select(Thread)).all() == []
+
+
+def test_priority_override_never_readmits_lifecycle_subject(
+    session: Session,
+) -> None:
+    thread_data = _detailed_role_title_thread(
+        "tlifecycle", "Alex Rivera <alex@example.net>",
+        "Instant Work Offer: Generalist Expert",
+    )
+    client = FakeGmailClient([], {"tlifecycle": thread_data})
+
+    stats = run_sync(session, client=client)
+
+    assert stats.threads_new == 0
+    assert session.exec(select(Thread)).all() == []
+
+
+def test_sync_defers_gmail_star_without_write_scope(session: Session) -> None:
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    thread = _priority_thread("tdefer", "mdefer", now_ms)
+    client = FakeGmailClient([], {"tdefer": thread})
+
+    stats = run_sync(session, client=client)
+
+    assert client.starred_messages == []
+    assert stats.gmail_starred == 0
+    assert stats.gmail_star_deferred == 1
+    stored = session.exec(select(Thread)).one()
+    assert stored.gmail_starred_at is None
+
+
+def test_attention_uses_latest_inbound_transport_after_user_reply(
+    session: Session, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "app.services.gmail.tokens.account_email", lambda: "me@example.com"
+    )
+    inbound = _gmail_message(
+        "minbulk", "treplybulk", "jobs@staffing.example",
+        "Contract position opening",
+        "Our staffing team has a contract opening. Location: Remote. "
+        "Duration: 6 month contract. If interested, please reply ASAP.",
+    )
+    inbound["payload"]["headers"].append(
+        {"name": "List-Unsubscribe", "value": "<mailto:leave@staffing.example>"}
+    )
+    outbound = _gmail_message(
+        "moutreply", "treplybulk", "me@example.com",
+        "Re: Contract position opening", "Thanks, I will follow up.",
+        internal_date_ms=1730000001000,
+    )
+    thread_data = _thread("treplybulk", inbound, outbound)
+    client = FakeGmailClient([], {"treplybulk": thread_data})
+
+    run_sync(session, client=client)
+
+    stored = session.exec(select(Thread)).one()
+    assert stored.attention_level == "normal"
+
+
+def test_sync_backfills_bulk_transport_on_existing_messages(
+    session: Session,
+) -> None:
+    """Rows written before transport persistence can be repaired when Gmail
+    later refetches the same message headers."""
+    thread = Thread(
+        source=MailSource.OTHER,
+        subject="Contract position opening",
+        counterpart="jobs@staffing.example",
+        provider_thread_id="texistingbulk",
+        mail_kind="outreach",
+        attention_level="high",
+    )
+    session.add(thread)
+    session.flush()
+    session.add(
+        Message(
+            thread_id=thread.id,
+            external_id="mexistingbulk",
+            direction=MessageDirection.INBOUND,
+            sender="jobs@staffing.example",
+            is_bulk=False,
+            body_text="contract opening",
+        )
+    )
+    session.commit()
+    raw = _gmail_message(
+        "mexistingbulk", "texistingbulk", "jobs@staffing.example",
+        "Contract position opening", "contract opening",
+    )
+    raw["payload"]["headers"].append(
+        {"name": "List-Unsubscribe", "value": "<mailto:leave@staffing.example>"}
+    )
+    thread_data = _thread("texistingbulk", raw)
+    client = FakeGmailClient([], {"texistingbulk": thread_data})
+
+    run_sync(session, client=client)
+
+    stored_message = session.exec(select(Message)).one()
+    assert stored_message.is_bulk is True
+
+
+def test_recompute_stored_attention_preserves_bulk_transport_context(
+    session: Session,
+) -> None:
+    raw = _gmail_message(
+        "mbulk", "tbulk", "jobs@staffing.example", "Contract position opening",
+        "Our staffing team has a contract opening. Location: Remote. "
+        "Duration: 6 month contract. If interested, please reply ASAP.",
+    )
+    raw["payload"]["headers"].append(
+        {"name": "List-Unsubscribe", "value": "<mailto:leave@staffing.example>"}
+    )
+    thread_data = _thread("tbulk", raw)
+    client = FakeGmailClient([], {"tbulk": thread_data})
+    run_sync(session, client=client)
+    stored = session.exec(select(Thread)).one()
+    assert stored.attention_level == "normal"
+
+    recompute_stored_attention(session)
+
+    session.refresh(stored)
+    assert stored.attention_level == "normal"
+
+
+def test_recompute_stored_attention_uses_full_message_body(session: Session) -> None:
+    thread = Thread(
+        source=MailSource.OTHER,
+        subject="Contract position opportunity",
+        counterpart="Alex Rivera <alex@staffing.example>",
+        provider_thread_id="tbackfill",
+        snippet="I have an opening",
+        mail_kind="outreach",
+    )
+    session.add(thread)
+    session.flush()
+    session.add(
+        Message(
+            thread_id=thread.id,
+            external_id="mbackfill",
+            direction=MessageDirection.INBOUND,
+            sender="Alex Rivera <alex@staffing.example>",
+            body_text=(
+                "I'm a recruiter with Acme Staffing. Your background is a "
+                "strong match for a contract opening. Location: Remote. "
+                "Duration: 6 month contract. If interested, please reply ASAP."
+            ),
+        )
+    )
+
+    updated = recompute_stored_attention(session)
+
+    assert updated == 1
+    session.refresh(thread)
+    assert thread.attention_level == "high"
+    assert "concrete_role_details" in (thread.attention_reasons or [])
+
+
+def test_recompute_promotes_high_attention_out_of_review_queue(
+    session: Session,
+) -> None:
+    thread = Thread(
+        source=MailSource.OTHER,
+        subject="Platform Engineer",
+        counterpart="Alex Rivera <alex@example.net>",
+        provider_thread_id="treviewbackfill",
+        snippet="Platform Engineer",
+        mail_kind="outreach",
+        needs_review=True,
+    )
+    session.add(thread)
+    session.flush()
+    session.add(
+        Message(
+            thread_id=thread.id,
+            external_id="mreviewbackfill",
+            direction=MessageDirection.INBOUND,
+            sender="Alex Rivera <alex@example.net>",
+            body_text=(
+                "I'm a recruiter with Acme Staffing. Your background is a "
+                "strong match for a contract opening. Job description: "
+                "Platform Engineer. Location: Remote. Duration: 6 month "
+                "contract. If interested, please reply ASAP."
+            ),
+        )
+    )
+
+    recompute_stored_attention(session)
+
+    session.refresh(thread)
+    assert thread.attention_level == "high"
+    assert thread.needs_review is False
+
+
+def test_recompute_never_promotes_user_blocked_sender(
+    session: Session,
+) -> None:
+    """Backfill must honor the same user-block boundary as ingest."""
+    session.add(BlockedSender(pattern="example.net", kind="domain"))
+    thread = Thread(
+        source=MailSource.OTHER,
+        subject="Platform Engineer",
+        counterpart="Alex Rivera <alex@example.net>",
+        provider_thread_id="tblockedbackfill",
+        snippet="Platform Engineer",
+        mail_kind="outreach",
+        needs_review=True,
+    )
+    session.add(thread)
+    session.flush()
+    session.add(
+        Message(
+            thread_id=thread.id,
+            external_id="mblockedbackfill",
+            direction=MessageDirection.INBOUND,
+            sender="Alex Rivera <alex@example.net>",
+            body_text=(
+                "I'm a recruiter with Acme Staffing. Your background is a "
+                "strong match for a contract opening. Job description: "
+                "Platform Engineer. Location: Remote. Duration: 6 month "
+                "contract. If interested, please reply ASAP."
+            ),
+        )
+    )
+
+    recompute_stored_attention(session)
+
+    session.refresh(thread)
+    assert thread.needs_review is True
 
 
 def test_sync_links_staffing_org_threads_to_staffing_pipeline(

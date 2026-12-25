@@ -84,6 +84,28 @@ def test_unlinked_only_excludes_join_linked_threads(
     assert ids == {"t-free"}
 
 
+def test_thread_read_includes_priority_and_star_metadata(
+    client, session: Session
+) -> None:
+    thread = _thread(
+        session,
+        attention_level="high",
+        attention_reasons=["concrete_role_details", "response_requested"],
+        gmail_starred_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+    )
+
+    resp = client.get(f"/api/threads/{thread.id}")
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["attention_level"] == "high"
+    assert data["attention_reasons"] == [
+        "concrete_role_details",
+        "response_requested",
+    ]
+    assert data["gmail_starred_at"].startswith("2026-01-02T00:00:00")
+
+
 def test_patch_application_id_adds_join_row(client, session: Session) -> None:
     app = _app(session, "Acme", "Engineer")
     thread = _thread(session)

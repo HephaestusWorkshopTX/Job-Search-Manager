@@ -84,6 +84,7 @@ def gmail_status(session: Session = Depends(get_session)) -> dict:
         "connected": tokens.is_connected(),
         "email": tokens.account_email(),
         "last_sync_at": state.updated_at.isoformat() if state and state.cursor else None,
+        "can_star": tokens.has_star_write_scope(),
     }
 
 

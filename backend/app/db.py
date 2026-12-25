@@ -53,6 +53,12 @@ def _migrate_sqlite(engine) -> None:
             "junk_reason": "TEXT",
             "mail_kind": "TEXT NOT NULL DEFAULT 'update'",
             "risk_flags": "TEXT",
+            "attention_level": "TEXT NOT NULL DEFAULT 'normal'",
+            "attention_reasons": "TEXT",
+            "gmail_starred_at": "DATETIME",
+        },
+        "message": {
+            "is_bulk": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "application": {
             "kind": "TEXT NOT NULL DEFAULT 'JOB'",

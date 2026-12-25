@@ -15,7 +15,21 @@ from urllib.parse import urlencode
 
 import httpx
 
-SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+# users.messages.modify currently requires gmail.modify (or broader) in the
+# REST API. Request only that scope because it includes the read access sync
+# already needs; requesting readonly separately would trigger granular consent
+# without reducing the effective permission set.
+SCOPES = [GMAIL_MODIFY_SCOPE]
+# Accepted user-OAuth scopes for REST users.messages.modify. That endpoint's
+# reference also lists gmail.modify.restricted, but only for service accounts
+# with domain-wide delegation — not this user OAuth flow. The newer
+# gmail.messages* granular scopes shown by Gmail's MCP surface are not accepted
+# by this REST endpoint, so neither class marks the connection star-capable.
+_STAR_WRITE_SCOPES = {
+    "https://mail.google.com/",
+    GMAIL_MODIFY_SCOPE,
+}
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
@@ -191,6 +205,18 @@ def save_token(data: dict) -> None:
 def is_connected() -> bool:
     token = load_token()
     return bool(token and token.get("refresh_token"))
+
+
+def granted_scopes() -> set[str]:
+    token = load_token()
+    if not token:
+        return set()
+    return set(str(token.get("scope") or "").split())
+
+
+def has_star_write_scope() -> bool:
+    """True when the stored grant can add Gmail's STARRED label."""
+    return bool(granted_scopes() & _STAR_WRITE_SCOPES)
 
 
 def create_auth_state(redirect: str) -> str:

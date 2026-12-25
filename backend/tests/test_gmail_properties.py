@@ -7,7 +7,12 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.models import Application, ApplicationKind, MailSource, Thread, TrackedOrg
 from app.services.gmail.client import parse_message
-from app.services.gmail.rules import JOB_SCORE_THRESHOLD, classify_sender, job_score
+from app.services.gmail.rules import (
+    JOB_SCORE_THRESHOLD,
+    assess_outreach_attention,
+    classify_sender,
+    job_score,
+)
 from app.services.gmail.sync import run_sync
 
 _CONFIRMATION_SUBJECTS = st.sampled_from([
@@ -177,6 +182,33 @@ class TestGmailRuleProperties:
     )
     def test_known_ats_domains_classify_as_ats(self, domain: str, sub: str) -> None:
         assert classify_sender(f"noreply@{sub}{domain}") == MailSource.ATS
+
+    @given(
+        role=_ROLES,
+        months=st.integers(min_value=3, max_value=12),
+        remote=st.sampled_from(["Remote", "Hybrid", "Onsite"]),
+    )
+    def test_detailed_direct_recruiter_outreach_is_high_attention(
+        self, role: str, months: int, remote: str
+    ) -> None:
+        body = (
+            "I'm a recruiter with Acme Staffing. Your background is a "
+            f"strong match for a contract opening. Job description: {role}. "
+            f"Location: {remote}. Duration: {months} month contract. "
+            "If interested, please reply ASAP."
+        )
+
+        level, reasons = assess_outreach_attention(
+            "Jane Doe <jane@staffing.example>",
+            f"Contract position: {role}",
+            body,
+            MailSource.OTHER,
+            "outreach",
+        )
+
+        assert level == "high"
+        assert "concrete_role_details" in reasons
+        assert "response_requested" in reasons
 
 
 class TestGmailMultiApplicationProperties:

@@ -190,6 +190,26 @@ class GmailClient:
             if not page_token:
                 return ids
 
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        # Same quota/backoff policy as _get — writes count against the same
+        # per-user Gmail quota and must not fail an entire sync transiently.
+        for attempt in range(5):
+            response = self._client.post(path, json=payload)
+            if response.status_code == 200:
+                return response.json()
+            if self._is_quota_error(response) and attempt < 4:
+                time.sleep(15 * (attempt + 1))
+                continue
+            raise GmailAPIError(response.status_code, response.text)
+        raise GmailAPIError(500, "unreachable")
+
+    def star_message(self, message_id: str) -> dict[str, Any]:
+        """Add Gmail's STARRED label to one message (idempotent)."""
+        return self._post(
+            f"/messages/{message_id}/modify",
+            {"addLabelIds": ["STARRED"]},
+        )
+
     def list_message_ids(self, query: str, max_results: int = 100) -> list[str]:
         ids: list[str] = []
         page_token: str | None = None

@@ -7,6 +7,7 @@ job-related threads are stored — personal mail never enters the inbox tables.
 
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Container
 
 from sqlmodel import Session, select
@@ -31,6 +32,7 @@ from app.services.gmail.client import (
     GmailAPIError,
     GmailClient,
     HistoryExpiredError,
+    ParsedMessage,
     parse_message,
 )
 from app.services.gmail.linking import (
@@ -43,8 +45,10 @@ from app.services.gmail.linking import (
 )
 from app.services.gmail.rules import (
     JOB_SCORE_THRESHOLD,
+    assess_outreach_attention,
     classify_mail_kind,
     classify_sender,
+    job_mail_hard_filtered,
     job_score,
     risk_flags,
 )
@@ -58,6 +62,12 @@ BOOTSTRAP_QUERY = (
     "newer_than:180d {subject:application subject:applying subject:position "
     "subject:interview subject:offer from:indeed.com from:linkedin.com}"
 )
+# Direct recruiter mail often uses only the role title as its subject; the
+# clearest discoverable body/signature term is "recruiter". Keep this as a
+# separate bounded query so it cannot crowd out the subject/domain candidates
+# above (Gmail caps each query page window independently).
+RECRUITER_BOOTSTRAP_QUERY = "newer_than:180d recruiter"
+BOOTSTRAP_QUERIES = (BOOTSTRAP_QUERY, RECRUITER_BOOTSTRAP_QUERY)
 
 
 @dataclass
@@ -69,6 +79,8 @@ class SyncStats:
     linked: int = 0
     queued_for_review: int = 0
     backfilled_candidates: int = 0
+    gmail_starred: int = 0
+    gmail_star_deferred: int = 0
     errors: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -80,6 +92,8 @@ class SyncStats:
             "linked": self.linked,
             "queued_for_review": self.queued_for_review,
             "backfilled_candidates": self.backfilled_candidates,
+            "gmail_starred": self.gmail_starred,
+            "gmail_star_deferred": self.gmail_star_deferred,
             "errors": self.errors,
         }
 
@@ -128,11 +142,14 @@ def _collect_thread_ids(
                     thread_ids.append(tid)
             return thread_ids, True
 
+    thread_ids: list[str] = []
+    seen_threads: set[str] = set()
     if only_domains is None:
-        thread_ids = client.list_thread_ids(BOOTSTRAP_QUERY)
-    else:
-        thread_ids = []
-    seen_threads = set(thread_ids)
+        for query in BOOTSTRAP_QUERIES:
+            for tid in client.list_thread_ids(query):
+                if tid not in seen_threads:
+                    seen_threads.add(tid)
+                    thread_ids.append(tid)
     domain_set = only_domains if only_domains is not None else watched_domains
     for domain in domain_set:
         for tid in client.list_thread_ids(f"from:{domain} newer_than:180d"):
@@ -140,6 +157,34 @@ def _collect_thread_ids(
                 seen_threads.add(tid)
                 thread_ids.append(tid)
     return thread_ids, False
+
+
+def _attention_context(
+    thread_data: dict, own_email: str | None
+) -> tuple[str, ParsedMessage | None]:
+    """Combined inbound text plus the latest inbound transport context.
+
+    Gmail snippets often stop before the logistics that distinguish an
+    actionable recruiter lead (location, duration, rate, requested response).
+    Use every inbound message so a later short reply cannot erase signals from
+    the original outreach. The latest inbound message separately supplies the
+    sender and bulk/direct transport evidence; a user's outbound reply must not
+    launder a bulk template into a direct human email.
+    """
+    parts: list[str] = []
+    latest_inbound = None
+    for raw in sorted(
+        thread_data.get("messages", []),
+        key=lambda m: int(m.get("internalDate", 0)),
+    ):
+        parsed = parse_message(raw, own_email)
+        if parsed.direction != "inbound":
+            continue
+        latest_inbound = parsed
+        parts.extend(
+            part for part in (parsed.subject, parsed.snippet, parsed.body_text) if part
+        )
+    return "\n".join(parts), latest_inbound
 
 
 def _upsert_thread(
@@ -174,16 +219,38 @@ def _upsert_thread(
         blocked_domains, blocked_emails,
     )
     flags = risk_flags(parsed.sender, parsed.subject, parsed.snippet or "")
+    attention_text, latest_inbound = _attention_context(thread_data, own_email)
+    attention_basis = latest_inbound or parsed
+    attention_level, attention_reasons = assess_outreach_attention(
+        attention_basis.sender,
+        attention_basis.subject,
+        attention_text,
+        classify_sender(attention_basis.sender),
+        kind,
+        attention_basis.is_bulk,
+    )
     # Borderline = unclassified sender with a weak-but-nonzero score. These
     # are stored flagged for human review rather than dropped — the verdicts
     # become the labeled set for tuning the classifier. Research mail is
     # stored in its own lane regardless of score — it never mixes with
     # job threads.
+    high_priority_outreach = (
+        attention_level == "high"
+        and not job_mail_hard_filtered(
+            attention_basis.sender,
+            attention_basis.subject,
+            watched_domains,
+            blocked_domains,
+            blocked_emails,
+            watched_org_names={o.name for o in tracked_orgs},
+        )
+    )
     borderline = (
         parsed.direction == "inbound"
         and 0 < score < JOB_SCORE_THRESHOLD
         and classify_sender(parsed.sender) == MailSource.OTHER
         and kind != "research"
+        and not high_priority_outreach
     )
 
     thread = session.exec(
@@ -193,11 +260,14 @@ def _upsert_thread(
     # The score gate only applies to NEW threads — an already-stored thread
     # stays updatable even when its latest message scores low (short replies,
     # stage-change notices), and linked threads still get stage signals.
+    # High-priority outreach is itself strong job evidence: role-title-only
+    # subjects can score zero even when the body contains a concrete req.
     if (
         thread is None
         and score < JOB_SCORE_THRESHOLD
         and not borderline
         and kind != "research"
+        and not high_priority_outreach
     ):
         stats.skipped_unrelated += 1
         return
@@ -214,6 +284,8 @@ def _upsert_thread(
             needs_review=borderline,
             mail_kind=kind,
             risk_flags=flags or None,
+            attention_level=attention_level,
+            attention_reasons=attention_reasons or None,
         )
         session.add(thread)
         session.flush()
@@ -229,6 +301,8 @@ def _upsert_thread(
         thread.match_score = score
         thread.mail_kind = kind
         thread.risk_flags = flags or None
+        thread.attention_level = attention_level
+        thread.attention_reasons = attention_reasons or None
         # Promote borderline threads that now score clean; never resurface
         # threads the user already labeled.
         if borderline and thread.review_verdict is None and not thread.needs_review:
@@ -306,30 +380,37 @@ def _upsert_messages(
     stats: SyncStats,
 ) -> None:
     existing = {
-        m.external_id
+        m.external_id: m
         for m in session.exec(select(Message).where(Message.thread_id == thread_id)).all()
         if m.external_id
     }
     for raw in raw_messages:
         msg_id = raw.get("id")
-        if not msg_id or msg_id in existing:
+        if not msg_id:
             continue
         parsed = parse_message(raw, own_email)
-        session.add(
-            Message(
-                thread_id=thread_id,
-                external_id=msg_id,
-                direction=(
-                    MessageDirection.OUTBOUND
-                    if parsed.direction == "outbound"
-                    else MessageDirection.INBOUND
-                ),
-                sender=parsed.sender,
-                body_text=parsed.body_text or None,
-                sent_at=parsed.sent_at,
-            )
+        stored = existing.get(msg_id)
+        if stored is not None:
+            # Rows written before transport persistence default to False;
+            # refresh the flag whenever Gmail provides the headers again.
+            if stored.is_bulk != parsed.is_bulk:
+                stored.is_bulk = parsed.is_bulk
+            continue
+        message = Message(
+            thread_id=thread_id,
+            external_id=msg_id,
+            direction=(
+                MessageDirection.OUTBOUND
+                if parsed.direction == "outbound"
+                else MessageDirection.INBOUND
+            ),
+            sender=parsed.sender,
+            is_bulk=parsed.is_bulk,
+            body_text=parsed.body_text or None,
+            sent_at=parsed.sent_at,
         )
-        existing.add(msg_id)
+        session.add(message)
+        existing[msg_id] = message
         stats.messages_new += 1
 
 
@@ -381,6 +462,139 @@ def _ensure_staffing_application(session: Session, org: TrackedOrg) -> int:
     session.add(app)
     session.flush()
     return app.id
+
+
+# Star only fresh actionable leads. Without this bound, the first upgrade sync
+# could repaint months of dead contractor spam into the user's starred box.
+STAR_RELEVANCE_WINDOW = timedelta(days=30)
+
+
+def recompute_stored_attention(session: Session) -> int:
+    """Recompute attention for stored outreach from retained message bodies.
+
+    Schema migrations cannot express this heuristic, and the classifier uses
+    text that is only available in `Message` rows. The function is idempotent
+    and runs at startup so existing mail gains the new lane metadata.
+    """
+    threads = list(
+        session.exec(select(Thread).where(Thread.mail_kind == "outreach")).all()
+    )
+    tracked_orgs = list(session.exec(select(TrackedOrg)).all())
+    watched_domains = {d for o in tracked_orgs for d in org_sender_domains(o)}
+    watched_org_names = {o.name for o in tracked_orgs}
+    blocked = session.exec(select(BlockedSender)).all()
+    blocked_domains = {b.pattern for b in blocked if b.kind == "domain"}
+    blocked_emails = {b.pattern for b in blocked if b.kind == "email"}
+    updated = 0
+    for thread in threads:
+        messages = list(
+            session.exec(
+                select(Message)
+                .where(
+                    Message.thread_id == thread.id,
+                    Message.direction == MessageDirection.INBOUND,
+                )
+                .order_by(Message.sent_at.asc())
+            ).all()
+        )
+        sender = messages[-1].sender if messages else (thread.counterpart or "")
+        text = "\n".join(
+            part
+            for part in [
+                thread.subject or "",
+                thread.snippet or "",
+                *(m.body_text or "" for m in messages),
+            ]
+            if part
+        )
+        level, reasons = assess_outreach_attention(
+            sender,
+            thread.subject or "",
+            text,
+            classify_sender(sender),
+            thread.mail_kind,
+            messages[-1].is_bulk if messages else False,
+        )
+        stored_reasons = reasons or None
+        changed = False
+        if thread.attention_level != level or thread.attention_reasons != stored_reasons:
+            thread.attention_level = level
+            thread.attention_reasons = stored_reasons
+            changed = True
+        # Ingest treats high attention as independent job evidence. Apply the
+        # same promotion during backfill, while preserving any verdict the
+        # user already made.
+        if (
+            level == "high"
+            and thread.needs_review
+            and thread.review_verdict is None
+            and not job_mail_hard_filtered(
+                sender,
+                thread.subject or "",
+                watched_domains,
+                blocked_domains,
+                blocked_emails,
+                watched_org_names,
+            )
+        ):
+            thread.needs_review = False
+            changed = True
+        if changed:
+            session.add(thread)
+            updated += 1
+    if updated:
+        session.commit()
+    return updated
+
+
+def _priority_threads_pending_star(session: Session) -> list[Thread]:
+    cutoff = utcnow() - STAR_RELEVANCE_WINDOW
+    return list(
+        session.exec(
+            select(Thread).where(
+                Thread.attention_level == "high",
+                Thread.gmail_starred_at.is_(None),
+                Thread.last_message_at >= cutoff,
+                (Thread.review_verdict.is_(None))
+                | (Thread.review_verdict == "relevant"),
+            )
+        ).all()
+    )
+
+
+def _latest_inbound_external_id(session: Session, thread_id: int) -> str | None:
+    message = session.exec(
+        select(Message)
+        .where(
+            Message.thread_id == thread_id,
+            Message.direction == MessageDirection.INBOUND,
+            Message.external_id.is_not(None),
+        )
+        .order_by(Message.sent_at.desc())
+    ).first()
+    return message.external_id if message else None
+
+
+def _star_priority_threads(
+    session: Session,
+    client: GmailClient,
+    threads: list[Thread],
+    stats: SyncStats,
+) -> None:
+    for thread in threads:
+        if thread.id is None:
+            continue
+        external_id = _latest_inbound_external_id(session, thread.id)
+        if not external_id:
+            continue
+        try:
+            client.star_message(external_id)
+        except GmailAPIError as exc:
+            stats.errors.append(f"star thread {thread.id}: {exc}")
+            continue
+        thread.gmail_starred_at = utcnow()
+        session.add(thread)
+        stats.gmail_starred += 1
 
 
 def _save_cursor(session: Session, history_id: str | None) -> None:
@@ -455,6 +669,16 @@ def run_sync(
             # of ingested threads (dedup makes re-processing cheap).
             if (i + 1) % 25 == 0:
                 session.commit()
+
+        # Flush newly-created messages so their provider IDs are visible to
+        # the star pass. Scope-missing stars are deferred (not errors): the UI
+        # explicitly prompts for reconnect, and the next sync can resume them.
+        session.flush()
+        pending_star = _priority_threads_pending_star(session)
+        if tokens.has_star_write_scope():
+            _star_priority_threads(session, client, pending_star, stats)
+        else:
+            stats.gmail_star_deferred += len(pending_star)
 
         profile = client.get_profile()
         _save_cursor(session, profile.get("historyId"))
