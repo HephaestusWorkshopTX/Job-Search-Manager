@@ -26,9 +26,22 @@ import re
 import subprocess
 import sys
 import unittest
+from functools import lru_cache
 from pathlib import Path
 
 # ---------------------------------------------------------------- scanners
+
+# Canonical synthetic/demo markers: a match co-occurring with any of these
+# is fixture or documentation context, not a live leak. Convention for ALL
+# replacement text and fixture naming: use words from this list so synthetic
+# data self-identifies everywhere (tree, history, tests, docs).
+# Deliberately absent: 'test' — test files are exactly where real fixture
+# leaks happen; marking them synthetic would blind the scanner.
+_SYNTHETIC_MARKERS = (
+    "example", "sample", "demo", "dummy", "placeholder", "mock", "fake",
+    "synthetic", "fixture",
+)
+
 
 _SYNTHETIC_LOCAL = {
     "alex", "alex.rivera", "alice", "bob", "candidate", "demo", "example",
@@ -121,29 +134,26 @@ def _load_allowlist() -> list[re.Pattern]:
     return out
 
 
-def _squash(text: str) -> str:
-    """Lowercase alphanumeric-only form — collapses case and all separator
-    variants ('UT Dallas', 'ut-dallas', 'UT_DALLAS' -> 'utdallas')."""
-    return re.sub(r"[^a-z0-9]", "", text.lower())
-
-
 def _fuzzy_ci_regex(term: str) -> str:
-    """Case-insensitive pickaxe regex for a blocklist term: every letter
-    matches either case, and separators may appear, change, or vanish
-    between characters ('jewelshadow' also matches JEWELSHADOW,
-    Jewel-shadow, jewel_shadow, ...)."""
-    out = []
-    for ch in term:
-        if ch.isalpha():
-            out.append(f"[{ch.lower()}{ch.upper()}]")
-        elif ch.isdigit():
-            out.append(re.escape(ch))
-        else:
-            out.append("[^a-zA-Z0-9]?")
-        out.append("")  # readability no-op
-    # optional separator between every character position
-    body = "[^a-zA-Z0-9]?".join(p for p in out if p)
-    return body
+    """Case-insensitive blocklist body: alphanumeric characters must appear in
+    order, while separators may appear, change, or vanish between them."""
+    return "[^a-zA-Z0-9]?".join(
+        re.escape(ch) for ch in term.strip() if ch.isalnum()
+    )
+
+
+@lru_cache(maxsize=256)
+def _blocklist_pattern(term: str) -> re.Pattern:
+    """Compile one owner-local blocklist term as a bounded token pattern.
+    The term itself is never embedded in shared tooling or reported back."""
+    body = _fuzzy_ci_regex(term)
+    if not body:
+        return re.compile(r"a^")  # can never match: start-of-string after a literal
+    return re.compile(
+        rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
+
 
 def _scan_line(filepath: str, lineno: int, line: str, blocklist: list[str],
                allowlist: list[re.Pattern]) -> list[str]:
@@ -168,8 +178,14 @@ def _scan_line(filepath: str, lineno: int, line: str, blocklist: list[str],
 
     for m in _TS_NET_RE.finditer(line):
         host = m.group(0).lower()
-        # obvious documentation placeholders are fine
-        if any(t in host for t in ("your-", "example", "<", "machine.", "hostname", "server")) and "frankenstein" not in host:
+        # Only explicit synthetic/placeholder markers are safe. Ordinary
+        # infrastructure words such as "server" or "hostname" are not proof
+        # that a host is fictional.
+        if (
+            any(marker in host for marker in _SYNTHETIC_MARKERS)
+            or "your-" in host
+            or "<" in host
+        ):
             continue
         findings.append(f"{filepath}:{lineno}: tailnet hostname '{m.group(0)}'")
 
@@ -200,18 +216,22 @@ def _scan_line(filepath: str, lineno: int, line: str, blocklist: list[str],
         if not _SECRET_PLACEHOLDER_RE.match(m.group(1)):
             findings.append(f"{filepath}:{lineno}: hardcoded credential assignment")
 
-    # NOTE: no person-specific keyword matching here — detection is by data
-    # class (keys, IPs, emails, paths, secrets) so the suite protects anyone,
-    # not one individual. Proper-noun fixture discipline is enforced by
-    # review/rules, not keyword lists.
+    # Canonical detection is by data class (keys, IPs, emails, paths,
+    # secrets) so the suite protects anyone. Owner-local blocklists are a
+    # supplemental inverse layer for private identifiers that cannot be
+    # derived structurally; terms live only in never-committed local files
+    # and are never printed in findings.
+    for term in blocklist:
+        if _blocklist_pattern(term).search(line):
+            findings.append(f"{filepath}:{lineno}: local PII blocklist entry")
+            break
 
     return findings
 
 
 def _should_skip(filepath: str) -> bool:
     name = Path(filepath).name
-    if name in ("check-pii.py", "test_repo_security.py", "package-lock.json",
-                "yarn.lock", "pnpm-lock.yaml"):
+    if name in ("package-lock.json", "yarn.lock", "pnpm-lock.yaml"):
         return True
     return Path(filepath).suffix.lower() in _SKIP_SUFFIXES
 
@@ -270,6 +290,101 @@ def scan_staged() -> list[str]:
 
 class RepoSecurityTests(unittest.TestCase):
     """Run in the repo root. CI-safe except where noted."""
+
+    def test_local_blocklist_matches_separator_and_case_variants(self):
+        """Owner-local blocklist terms are supplemental inverse controls: match
+        structural separator/case variants without embedding any real term here."""
+        findings = _scan_line(
+            "sample.txt",
+            1,
+            "Contact SAMPLE_HANDLE before syncing sample-handle fixtures.",
+            ["sample-handle"],
+            [],
+        )
+        self.assertTrue(
+            any("local PII blocklist" in finding for finding in findings),
+            "configured local blocklist terms must be enforced",
+        )
+
+    def test_local_blocklist_does_not_match_inside_larger_tokens(self):
+        findings = _scan_line(
+            "sample.txt",
+            1,
+            "xsample-handlex and sample-handlex must not token-match.",
+            ["sample-handle"],
+            [],
+        )
+        self.assertEqual([], findings)
+
+    def test_punctuation_only_blocklist_term_never_matches(self):
+        findings = _scan_line(
+            "sample.txt",
+            1,
+            "ordinary text with separators --- and punctuation",
+            ["---"],
+            [],
+        )
+        self.assertEqual([], findings)
+
+    def test_tailnet_server_word_is_not_a_synthetic_marker(self):
+        """A real-looking host containing the ordinary word 'server' is still
+        private infrastructure; only explicit synthetic markers are safe."""
+        findings = _scan_line(
+            "sample.txt",
+            1,
+            "ssh alpha-server.tailnet" + ".ts.net",
+            [],
+            [],
+        )
+        self.assertTrue(
+            any("tailnet hostname" in finding for finding in findings),
+            "ordinary infrastructure words must not exempt tailnet hosts",
+        )
+
+    def test_explicitly_marked_tailnet_hostname_is_synthetic(self):
+        findings = _scan_line(
+            "sample.txt",
+            1,
+            "ssh host.example.tailnet.ts.net",
+            [],
+            [],
+        )
+        self.assertEqual([], findings)
+
+    def test_security_scanner_files_are_not_scan_exempt(self):
+        self.assertFalse(_should_skip(".githooks/test_repo_security.py"))
+        self.assertFalse(_should_skip(".githooks/check-pii.py"))
+
+    def test_generic_hostname_words_are_not_synthetic_markers(self):
+        self.assertFalse(_is_synthetic_shape("ssh hostname.ts.net"))
+        self.assertFalse(_is_synthetic_shape("ssh username.ts.net"))
+
+    def test_executable_script_guard_is_discovered(self):
+        self.assertTrue(
+            callable(
+                getattr(
+                    RepoSecurityTests,
+                    "test_no_executable_scripts_with_hardcoded_hosts",
+                    None,
+                )
+            ),
+            "script-host guard must be a unittest method, not nested dead code",
+        )
+
+    def test_scanner_source_has_no_configured_private_identifiers(self):
+        """Shared enforcement tooling must not embed the private identities it
+        is meant to quarantine. The exact terms are never printed."""
+        source = Path(__file__).read_text(encoding="utf-8", errors="ignore").lower()
+        count = sum(
+            1
+            for term in _load_blocklist()
+            if term.lower() and term.lower() in source
+        )
+        self.assertEqual(
+            0,
+            count,
+            "scanner source embeds locally blocklisted private identifier(s)",
+        )
 
     def test_tracked_files_have_no_pii_or_private_infra(self):
         findings = scan_all_tracked()
@@ -366,6 +481,24 @@ class RepoSecurityTests(unittest.TestCase):
         self.assertEqual([], findings[:10], "commit messages leak infra details")
 
 
+    def test_no_executable_scripts_with_hardcoded_hosts(self):
+        """Deploy/backup scripts often embed user@host — they must use env/args."""
+        findings = []
+        for f in _git("ls-files").splitlines():
+            if not f.endswith((".sh", ".bash")):
+                continue
+            try:
+                text = Path(f).read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if re.search(r"\b(?:ssh|scp|rsync)\s+[^#]*[a-z]+@[a-z0-9.-]+", line) and "${" not in line and '"' not in line.split("@")[0]:
+                    findings.append(f"{f}:{lineno}: hardcoded user@host in script")
+                if _TAILSCALE_IP_RE.search(line) or _TS_NET_RE.search(line):
+                    findings.append(f"{f}:{lineno}: hardcoded tailnet address in script")
+        self.assertEqual([], findings[:10], "parameterize hosts via env vars or args")
+
+
     def test_git_history_has_no_sensitive_classes(self):
         """Reachable history must not carry sensitive data classes in any blob.
 
@@ -426,18 +559,6 @@ class RepoSecurityTests(unittest.TestCase):
                          "sensitive data reachable in git history — needs filter-repo surgery, not a scrub commit")
 
 
-# Canonical synthetic/demo markers: a match co-occurring with any of these
-# is fixture or documentation context, not a live leak. Convention for ALL
-# replacement text and fixture naming: use words from this list so synthetic
-# data self-identifies everywhere (tree, history, tests, docs).
-# Deliberately absent: 'test' — test files are exactly where real fixture
-# leaks happen; marking them synthetic would blind the scanner.
-_SYNTHETIC_MARKERS = (
-    "example", "sample", "demo", "dummy", "placeholder", "mock", "fake",
-    "synthetic", "fixture",
-)
-
-
 def _is_synthetic_shape(line: str) -> bool:
     """Documentation/test placeholders are not leaks: RFC 5737 IPs, example
     domains, obvious placeholder hosts and paths."""
@@ -449,27 +570,9 @@ def _is_synthetic_shape(line: str) -> bool:
     return any(t in low for t in (
         "192.0.2.", "198.51.100.", "203.0.113.",  # RFC 5737 TEST-NET
         "100.64.0.0/10",                            # the CGNAT range spec itself
-        "your-", "<user", "<host", "username", "hostname",
+        "your-", "<user", "<host",
         "/users/user", "/home/user",
     ))
-
-
-    def test_no_executable_scripts_with_hardcoded_hosts(self):
-        """Deploy/backup scripts often embed user@host — they must use env/args."""
-        findings = []
-        for f in _git("ls-files").splitlines():
-            if not f.endswith((".sh", ".bash")):
-                continue
-            try:
-                text = Path(f).read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            for lineno, line in enumerate(text.splitlines(), 1):
-                if re.search(r"\b(?:ssh|scp|rsync)\s+[^#]*[a-z]+@[a-z0-9.-]+", line) and "${" not in line and '"' not in line.split("@")[0]:
-                    findings.append(f"{f}:{lineno}: hardcoded user@host in script")
-                if _TAILSCALE_IP_RE.search(line) or _TS_NET_RE.search(line):
-                    findings.append(f"{f}:{lineno}: hardcoded tailnet address in script")
-        self.assertEqual([], findings[:10], "parameterize hosts via env vars or args")
 
 
 def main() -> int:
